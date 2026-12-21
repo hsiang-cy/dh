@@ -1,0 +1,16 @@
+/target
+Cargo.lock
+
+# CEF runtime binaries and resources (never commit)
+*.dll
+*.pak
+*.dat
+*.bin
+*.exe
+*.pdb
+*.lib
+*.manifest
+!resources/dahow-cef.exe.manifest
+locales/
+cef-cache/
+*.log
