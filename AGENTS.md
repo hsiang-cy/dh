@@ -36,12 +36,14 @@
 
 | 目錄 | 技術棧 | 品質檢查要求 |
 | :--- | :--- | :--- |
-| `flet/` | Python 3.14 + Flet 1.1.4 + Shioaji 1.8.1 + SQLite + DuckDB 2.0+ | `uv run ruff check`、`uv run ruff format --check`、`uv run ty check`（嚴格模式 0 錯誤） |
-| `backend/` | 共用 Python 3.14 FastAPI/SSE 唯讀後端（Shioaji + SQLite WAL + DuckDB 2.0+） | 嚴格 `ruff` + `ty` + 離線測試通過 |
+| `backend/` | 共用 Python 3.14 FastAPI/SSE 唯讀後端（Shioaji 1.8.1 + SQLite WAL + DuckDB 2.0+） | `uv run ruff check`、`uv run ruff format --check`、`uv run ty check`、`uv run pytest` |
 | `web-ui/` | React 19 + Astryx (`@astryxdesign/core`) + Tailwind v4 + Vite 8 | `pnpm exec tsc --noEmit`、`pnpm run build`、`pnpm exec astryx doctor --built .` 0 失敗 |
 | `tauri/` | Tauri v2 + WebView2 桌面殼層（載入 `web-ui/`） | `cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build` |
-| `cef/` | 獨立 Rust CEF (`cef-rs`) Chromium 桌面殼層（載入 `web-ui/`） | `cef/build.ps1`、`cargo clippy` |
-| `Dioxus/` | 無 WebView 的 Dioxus Native (`0.7.10`, Blitz + WGPU) 原生應用 | `cargo clippy --all-targets -- -D warnings`、`cargo build`、確認零 WebView 依賴 |
+| `Dioxus/` | 無 WebView 的 Dioxus Native (`0.7.10`, Blitz + WGPU) 原生應用 | `cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build`、確認零 WebView 依賴 |
+
+本地機密與資料檔預設位於專案根目錄（已由 `.gitignore` 排除）：
+- `.env`：Shioaji 唯讀金鑰（`SJ_API_KEY`、`SJ_SEC_KEY`）
+- `data/dahow.db`：共用 SQLite WAL 資料庫
 
 詳細規格請參閱：
 - `docs/shioaji_readonly_spec.md`（Shioaji 1.8.1 唯讀 API、SQLite Schema、DuckDB 視圖與 8 頁籤功能規格）

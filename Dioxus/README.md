@@ -34,11 +34,12 @@ cargo run
 ### 選用環境變數
 - `DAHOW_BACKEND_URL`：若已手動啟動共用後端，指定其位址（例如 `http://127.0.0.1:8765`）即可直接連線，不重複啟動子行程。
 - `DAHOW_BACKEND_TOKEN`：搭配 `DAHOW_BACKEND_URL` 使用之 `X-Dahow-Token`。
-- `DAHOW_DB_PATH`：覆寫 SQLite 資料庫路徑（預設使用 `../flet/data/dahow.db`）。
+- `DAHOW_ENV_FILE`：覆寫 `.env` 檔案路徑（預設自動偵測 `../.env`）。
+- `DAHOW_DB_PATH`：覆寫 SQLite 資料庫路徑（預設使用 `../data/dahow.db`）。
 
 ## 模組結構
 - `src/main.rs`：Dioxus Native 視窗初始化、後端行程生命週期、側邊欄增量同步／500MB 配額條／離線狀態與 8 頁籤框架。
-- `src/backend_proc.rs`：自動啟動 `uv run --project ../backend [--env-file ../flet/.env] python -m dahow_backend`（`CREATE_NO_WINDOW`）、解析啟動 JSON `{"port", "token"}`，以 Windows Job Object + `Drop` 防止殘留行程。
+- `src/backend_proc.rs`：自動啟動 `uv run --project ../backend [--env-file ../.env] python -m dahow_backend`（`CREATE_NO_WINDOW`）、解析啟動 JSON `{"port", "token"}`，以 Windows Job Object + `Drop` 防止殘留行程。
 - `src/api.rs`：對應 `docs/multi_framework_plan.md` 全數端點之型別化 `reqwest` 非同步 HTTP 與 SSE 串流客戶端。
 - `src/charts.rs`：純 Rust 內聯 `<svg>` 金融圖表（月度損益圖、K 線蠟燭與成交量圖、大盤產業權重橫條圖）。
 - `src/format.rs`：台股色票、千分位／百分比格式化與原生 `rfd` UTF-8 BOM CSV 匯出。

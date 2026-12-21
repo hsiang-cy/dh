@@ -1,6 +1,6 @@
 # Dahow Shared Read-Only Backend (`backend/`)
 
-共用 Python 3.14 本機唯讀後端服務（Shioaji 1.8.1 + SQLite WAL + DuckDB 2.0.1 + FastAPI + SSE），統一服務 `flet/`、`web-ui/`、`tauri/`、`cef/` 與 `Dioxus/`。
+共用 Python 3.14 本機唯讀後端服務（Shioaji 1.8.1 + SQLite WAL + DuckDB 2.0.1 + FastAPI + SSE），統一服務 `web-ui/`、`tauri/` 與 `Dioxus/`。
 
 ## 安全與分析原則
 
@@ -13,13 +13,13 @@
 
 ```powershell
 # 離線啟動（純 SQLite + DuckDB，0 次 API 呼叫）
-uv run --project backend python -m dahow_backend --host 127.0.0.1 --port 0 --db-path flet/data/dahow.db
+uv run --project backend python -m dahow_backend --host 127.0.0.1 --port 0 --db-path data/dahow.db
 
 # 含唯讀 Shioaji 金鑰啟動
-uv run --project backend --env-file flet/.env python -m dahow_backend --host 127.0.0.1 --port 0 --db-path flet/data/dahow.db
+uv run --project backend --env-file .env python -m dahow_backend --host 127.0.0.1 --port 0 --db-path data/dahow.db
 
-# 同時託管編譯後的 web-ui/dist（供 CEF 或瀏覽器單一來源載入）
-uv run --project backend --env-file flet/.env python -m dahow_backend --host 127.0.0.1 --port 0 --db-path flet/data/dahow.db --static-dir web-ui/dist
+# 同時託管編譯後的 web-ui/dist（供本機瀏覽器同源載入）
+uv run --project backend --env-file .env python -m dahow_backend --host 127.0.0.1 --port 0 --db-path data/dahow.db --static-dir web-ui/dist
 ```
 
 啟動後會於 `stdout` 輸出單行 JSON 供桌面殼層解析：

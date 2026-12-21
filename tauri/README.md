@@ -10,7 +10,7 @@
 - **共用後端生命週期 (`src-tauri/src/backend.rs`、`job_object.rs`)**
   - 啟動時自動探索 `../backend`（或透過 `DAHOW_BACKEND_DIR` 覆寫），以隱藏視窗（Windows `CREATE_NO_WINDOW`）啟動：
     ```powershell
-    uv run --project <backend_dir> [--env-file <flet_env>] python -m dahow_backend --host 127.0.0.1 --port 0 --db-path <dahow_db>
+    uv run --project <backend_dir> [--env-file <root_env>] python -m dahow_backend --host 127.0.0.1 --port 0 --db-path <dahow_db>
     ```
   - 僅在 `.env` 實際存在時才附加 `--env-file`，確保無金鑰離線模式亦可正常啟動。
   - 解析後端 stdout 啟動 JSON 行 `{"port": ..., "token": "..."}`，並輪詢 `/api/health` 確認服務就緒後注入 Tauri 狀態。
@@ -27,8 +27,8 @@
 | `DAHOW_BACKEND_URL` | 連線至已於外部啟動的後端位址（如 `http://127.0.0.1:8765`），停用自動啟動子行程 |
 | `DAHOW_BACKEND_TOKEN` | 搭配 `DAHOW_BACKEND_URL` 使用之 `X-Dahow-Token` |
 | `DAHOW_BACKEND_DIR` | 指定 `backend/` 專案目錄路徑 |
-| `DAHOW_ENV_FILE` | 指定 `.env` 檔案路徑（預設自動偵測 `../flet/.env`） |
-| `DAHOW_DB_PATH` | 指定 SQLite 資料庫路徑（預設 `../flet/data/dahow.db`） |
+| `DAHOW_ENV_FILE` | 指定 `.env` 檔案路徑（預設自動偵測 `../.env`） |
+| `DAHOW_DB_PATH` | 指定 SQLite 資料庫路徑（預設 `../data/dahow.db`） |
 | `DAHOW_BACKEND_PORT` | 指定固定監聽埠號（預設 `0` 為系統動態配置） |
 | `DAHOW_UV_PATH` | 指定 `uv` 執行檔路徑（預設 `uv`） |
 
