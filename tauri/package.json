@@ -1,0 +1,19 @@
+{
+  "name": "dahow-tauri",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Dahow 永豐金唯讀交易與行情分析 — Tauri v2 桌面殼層",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.6.0",
+    "@tauri-apps/plugin-opener": "^2.5.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1"
+  }
+}
