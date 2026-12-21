@@ -1,0 +1,14 @@
+# Node / pnpm
+node_modules/
+pnpm-debug.log*
+npm-debug.log*
+
+# Rust / Tauri build artifacts
+src-tauri/target/
+src-tauri/gen/
+src-tauri/WixTools/
+
+# Local logs / OS files
+*.log
+.DS_Store
+Thumbs.db
