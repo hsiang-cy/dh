@@ -474,7 +474,7 @@ pub fn MarketView(api: ApiClient, refresh_nonce: Signal<u64>) -> Element {
                                                 tr { key: "sc-{r.code}-{idx}",
                                                     td { class: "num mono muted", "{rank}" }
                                                     td { class: "mono bold", "{r.code}" }
-                                                    td { "{r.name}" }
+                                                    td { "{r.name.trim()}" }
                                                     td { class: "num mono bold {pnl_class(r.change_price)}", "{fmt_price(r.close)}" }
                                                     td { class: "num mono {pnl_class(r.change_price)}", "{r.change_price:+.2}" }
                                                     td { class: "num mono", "{fmt_price(r.price_range)}" }

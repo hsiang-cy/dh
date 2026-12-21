@@ -312,7 +312,7 @@ pub fn KbarCandlestickChart(code: String, interval: String, bars: Vec<KbarPoint>
         }
 
         if idx % label_every == 0 || idx == n - 1 {
-            let short_ts = shorten_ts(&b.ts);
+            let short_ts = shorten_ts(&b.display_ts());
             x_labels.push((cx, short_ts));
         }
 

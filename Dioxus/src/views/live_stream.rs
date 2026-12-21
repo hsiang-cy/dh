@@ -1,6 +1,6 @@
 //! Tab 7: 即時串流 (Zero-Quota SSE Live Quote / Tick / BidAsk / Odd-Lot / KBar / Index / Scanner Feed).
 
-use crate::api::{ApiClient, StreamSubscriptionRequest};
+use crate::api::{ApiClient, StreamSubscriptionRequest, StreamTarget};
 use crate::views::MessageBanner;
 use chrono::Local;
 use dioxus::prelude::*;
@@ -123,8 +123,8 @@ pub fn LiveStreamView(api: ApiClient) -> Element {
                             ("volume_burst", "單筆爆量"),
                             ("trade_surge", "急拉 >1%"),
                             ("trade_drop", "急殺 >1%"),
-                            ("limit_up", "觸及漲停"),
-                            ("limit_down", "觸及跌停"),
+                            ("bid_touch_limit_up", "觸及漲停"),
+                            ("ask_touch_limit_down", "觸及跌停"),
                         ] {
                             {
                                 let active = scanner_signals().iter().any(|s| s == sig_id);
@@ -159,23 +159,45 @@ pub fn LiveStreamView(api: ApiClient) -> Element {
                                 stop_flag.set(new_flag.clone());
 
                                 let req = StreamSubscriptionRequest {
-                                    ticks: parse_codes(&ticks_input()),
-                                    bidasks: parse_codes(&bidasks_input()),
-                                    odd_lots: parse_codes(&odd_lots_input()),
-                                    kbars: parse_codes(&kbars_input()),
+                                    ticks: parse_codes(&ticks_input())
+                                        .iter()
+                                        .map(|c| StreamTarget::from_code(c))
+                                        .collect(),
+                                    bidasks: parse_codes(&bidasks_input())
+                                        .iter()
+                                        .map(|c| StreamTarget::from_code(c))
+                                        .collect(),
+                                    odd_lots: parse_codes(&odd_lots_input())
+                                        .iter()
+                                        .map(|c| StreamTarget::from_code(c))
+                                        .collect(),
+                                    kbars: parse_codes(&kbars_input())
+                                        .iter()
+                                        .map(|c| StreamTarget::from_code(c))
+                                        .collect(),
                                     index_streams: index_streams(),
+                                    index_codes: vec!["IX0001".to_string()],
                                     scanner_signals: scanner_signals(),
+                                    scanner_exchanges: vec!["TSE".to_string(), "OTC".to_string()],
                                 };
                                 let client = api_sub.clone();
                                 spawn(async move {
                                     error.set(None);
                                     notice.set(None);
-                                    if let Err(e) = client.update_stream_subscriptions(&req).await {
-                                        error.set(Some(e));
-                                        return;
+                                    match client.update_stream_subscriptions(&req).await {
+                                        Ok(resp) => {
+                                            if let Some(warn) = resp.get("warning").and_then(|v| v.as_str()) {
+                                                notice.set(Some(warn.to_string()));
+                                            } else {
+                                                notice.set(Some("已套用訂閱並建立零流量 SSE 串流".to_string()));
+                                            }
+                                        }
+                                        Err(e) => {
+                                            error.set(Some(e));
+                                            return;
+                                        }
                                     }
                                     connected.set(true);
-                                    notice.set(Some("已套用訂閱並建立零流量 SSE 串流".to_string()));
                                     let res = client
                                         .stream_market_events(|frame| {
                                             if new_flag.load(Ordering::SeqCst) {
@@ -217,8 +239,7 @@ pub fn LiveStreamView(api: ApiClient) -> Element {
                                 connected.set(false);
                                 let client = api_unsub.clone();
                                 spawn(async move {
-                                    let empty = StreamSubscriptionRequest::default();
-                                    let _ = client.update_stream_subscriptions(&empty).await;
+                                    let _ = client.clear_stream_subscriptions().await;
                                     notice.set(Some("已取消訂閱並釋放 Shioaji 串流額度".to_string()));
                                 });
                             },

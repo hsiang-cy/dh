@@ -2,8 +2,7 @@
 //! Portfolio Risk Radar, and Index Components + 32 Industry Weights SVG Chart).
 
 use crate::api::{
-    ApiClient, CreditEnquireItem, IndexComponentsResponse, NoticeItem, PunishItem, RiskRadarItem,
-    ShortStockSourceItem,
+    ApiClient, CreditRowItem, IndexComponentsResponse, NoticeItem, PunishItem, RiskRadarItem,
 };
 use crate::charts::IndustryWeightBarChart;
 use crate::format::{fmt_int, fmt_opt_price, fmt_pct, fmt_price, fmt_yi, pnl_class};
@@ -22,8 +21,7 @@ pub fn RiskChipsView(api: ApiClient, refresh_nonce: Signal<u64>) -> Element {
     let mut notice_rows = use_signal(Vec::<NoticeItem>::new);
 
     let mut credit_codes_input = use_signal(|| "2330,2317,2454,0050".to_string());
-    let mut credit_rows = use_signal(Vec::<CreditEnquireItem>::new);
-    let mut short_rows = use_signal(Vec::<ShortStockSourceItem>::new);
+    let mut credit_rows = use_signal(Vec::<CreditRowItem>::new);
 
     let mut index_code = use_signal(|| "IX0001".to_string());
     let mut index_data = use_signal(IndexComponentsResponse::default);
@@ -38,10 +36,11 @@ pub fn RiskChipsView(api: ApiClient, refresh_nonce: Signal<u64>) -> Element {
         spawn(async move {
             loading.set(true);
             error.set(None);
-            let (r_res, p_res, n_res, i_res) = tokio::join!(
+            let (r_res, p_res, n_res, c_res, i_res) = tokio::join!(
                 client.risk_radar(),
                 client.risk_punish(false),
                 client.risk_notice(false),
+                client.risk_credit(&[]),
                 client.index_components(&idx, false),
             );
             if let Ok(v) = r_res {
@@ -52,6 +51,9 @@ pub fn RiskChipsView(api: ApiClient, refresh_nonce: Signal<u64>) -> Element {
             }
             if let Ok(v) = n_res {
                 notice_rows.set(v);
+            }
+            if let Ok(v) = c_res {
+                credit_rows.set(v);
             }
             if let Ok(v) = i_res {
                 index_data.set(v);
@@ -319,13 +321,18 @@ pub fn RiskChipsView(api: ApiClient, refresh_nonce: Signal<u64>) -> Element {
                                     error.set(None);
                                     match client.refresh_credit(&codes).await {
                                         Ok(resp) => {
-                                            notice.set(Some(format!(
-                                                "已更新 {} 檔資券與 {} 檔券源",
-                                                resp.credit_enquires.len(),
-                                                resp.short_stock_sources.len()
-                                            )));
-                                            credit_rows.set(resp.credit_enquires);
-                                            short_rows.set(resp.short_stock_sources);
+                                            if resp.offline {
+                                                notice.set(Some(format!(
+                                                    "目前為離線模式，顯示 {} 檔本地快取資券與券源",
+                                                    resp.items.len()
+                                                )));
+                                            } else {
+                                                notice.set(Some(format!(
+                                                    "已更新 {} 檔資券與 {} 檔券源",
+                                                    resp.credit_count, resp.short_source_count
+                                                )));
+                                            }
+                                            credit_rows.set(resp.items);
                                         }
                                         Err(e) => error.set(Some(e)),
                                     }
@@ -336,56 +343,34 @@ pub fn RiskChipsView(api: ApiClient, refresh_nonce: Signal<u64>) -> Element {
                         }
                     }
 
-                    div { class: "split-2",
-                        div {
-                            h4 { class: "sub-heading", "資券餘額明細" }
-                            table { class: "data-table",
-                                thead {
-                                    tr {
-                                        th { "代碼" }
-                                        th { class: "num", "融資剩餘張" }
-                                        th { class: "num", "融券剩餘張" }
-                                        th { class: "num", "融資成數" }
-                                        th { class: "num", "融券保證金" }
-                                        th { "更新時間" }
-                                    }
-                                }
-                                tbody {
-                                    if credit_rows().is_empty() {
-                                        tr { td { colspan: "6", class: "empty-cell", "尚未查詢" } }
-                                    } else {
-                                        for c in credit_rows() {
-                                            tr { key: "ce-{c.code}",
-                                                td { class: "mono bold", "{c.code}" }
-                                                td { class: "num mono", "{fmt_int(c.margin_unit)}" }
-                                                td { class: "num mono", "{fmt_int(c.short_unit)}" }
-                                                td { class: "num mono", "{c.margin_loan_ratio}%" }
-                                                td { class: "num mono", "{c.short_margin_ratio}%" }
-                                                td { class: "mono muted", "{c.update_time}" }
-                                            }
-                                        }
-                                    }
+                    div { class: "table-wrap",
+                        table { class: "data-table",
+                            thead {
+                                tr {
+                                    th { "代碼" }
+                                    th { "名稱" }
+                                    th { class: "num", "融資剩餘張" }
+                                    th { class: "num", "融券剩餘張" }
+                                    th { class: "num", "融資成數" }
+                                    th { class: "num", "融券保證金" }
+                                    th { class: "num", "或有券源 (張)" }
+                                    th { "更新時間" }
                                 }
                             }
-                        }
-                        div {
-                            h4 { class: "sub-heading", "或有券源 (ShortStockSource)" }
-                            table { class: "data-table",
-                                thead {
-                                    tr {
-                                        th { "代碼" }
-                                        th { class: "num", "可借/或有券源張數" }
-                                    }
-                                }
-                                tbody {
-                                    if short_rows().is_empty() {
-                                        tr { td { colspan: "2", class: "empty-cell", "尚未查詢" } }
-                                    } else {
-                                        for s in short_rows() {
-                                            tr { key: "ss-{s.code}",
-                                                td { class: "mono bold", "{s.code}" }
-                                                td { class: "num mono bold", "{fmt_int(s.short_stock_source)}" }
-                                            }
+                            tbody {
+                                if credit_rows().is_empty() {
+                                    tr { td { colspan: "8", class: "empty-cell", "尚無資券與券源資料（輸入代碼後點擊查詢）" } }
+                                } else {
+                                    for c in credit_rows() {
+                                        tr { key: "ce-{c.code}",
+                                            td { class: "mono bold", "{c.code}" }
+                                            td { "{c.name}" }
+                                            td { class: "num mono", {c.margin_unit.map(fmt_int).unwrap_or_else(|| "—".to_string())} }
+                                            td { class: "num mono", {c.short_unit.map(fmt_int).unwrap_or_else(|| "—".to_string())} }
+                                            td { class: "num mono", {c.margin_loan_ratio.map(|v| format!("{v}%")).unwrap_or_else(|| "—".to_string())} }
+                                            td { class: "num mono", {c.short_margin_ratio.map(|v| format!("{v}%")).unwrap_or_else(|| "—".to_string())} }
+                                            td { class: "num mono bold", {c.short_stock_source.map(fmt_int).unwrap_or_else(|| "—".to_string())} }
+                                            td { class: "mono muted", "{c.update_time}" }
                                         }
                                     }
                                 }

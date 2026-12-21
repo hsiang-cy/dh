@@ -34,18 +34,25 @@ pub fn PositionsView(api: ApiClient, refresh_nonce: Signal<u64>) -> Element {
         spawn(async move {
             loading.set(true);
             error.set(None);
-            let (pos_res, lim_res, dca_res) = tokio::join!(
+            let (pos_res, bal_res, lim_res, dca_res) = tokio::join!(
                 client.positions(&kw),
+                client.account_balance(),
                 client.account_trading_limits(),
                 client.positions_dca_vs_lot(),
             );
+            let fetched_bal = bal_res.ok().and_then(|b| b.acc_balance);
             match pos_res {
                 Ok(resp) => {
                     positions.set(resp.positions);
                     settlements.set(resp.settlements);
-                    acc_balance.set(resp.acc_balance);
+                    acc_balance.set(resp.acc_balance.or(fetched_bal));
                 }
-                Err(e) => error.set(Some(e)),
+                Err(e) => {
+                    error.set(Some(e));
+                    if fetched_bal.is_some() {
+                        acc_balance.set(fetched_bal);
+                    }
+                }
             }
             if let Ok(l) = lim_res {
                 limits.set(l);

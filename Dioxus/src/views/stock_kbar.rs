@@ -261,15 +261,17 @@ pub fn StockKbarView(api: ApiClient) -> Element {
                             div { class: "spec-item",
                                 span { class: "muted", "融資成數 / 剩餘張" }
                                 span { class: "mono",
-                                    "{fmt_opt_price(ci.margin_loan_ratio)} / "
-                                    {ci.margin_unit.map(fmt_int).unwrap_or_else(|| "—".to_string())}
+                                    {ci.display_margin_loan_pct().map(|v| format!("{v:.0}%")).unwrap_or_else(|| "—".to_string())}
+                                    " / "
+                                    {ci.display_margin_unit().map(fmt_int).unwrap_or_else(|| "—".to_string())}
                                 }
                             }
                             div { class: "spec-item",
                                 span { class: "muted", "融券保證金 / 剩餘張" }
                                 span { class: "mono",
-                                    "{fmt_opt_price(ci.short_margin_ratio)} / "
-                                    {ci.short_unit.map(fmt_int).unwrap_or_else(|| "—".to_string())}
+                                    {ci.display_short_margin_pct().map(|v| format!("{v:.0}%")).unwrap_or_else(|| "—".to_string())}
+                                    " / "
+                                    {ci.display_short_unit().map(fmt_int).unwrap_or_else(|| "—".to_string())}
                                 }
                             }
                             div { class: "spec-item",
@@ -374,7 +376,7 @@ pub fn StockKbarView(api: ApiClient) -> Element {
                                         };
                                         rsx! {
                                             tr { key: "tk-{idx}-{t.ts}",
-                                                td { class: "mono", "{t.ts}" }
+                                                td { class: "mono", "{t.display_time()}" }
                                                 td { class: "num mono bold", "{fmt_price(t.close)}" }
                                                 td { class: "num mono", "{fmt_int(t.volume)}" }
                                                 td { class: "num mono", "{fmt_price(t.bid_price)}" }

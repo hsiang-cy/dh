@@ -69,7 +69,11 @@ pub fn OverviewView(api: ApiClient, refresh_nonce: Signal<u64>) -> Element {
             if let Ok(v) = r_res {
                 let flagged = v
                     .into_iter()
-                    .filter(|item| !item.punish.is_empty() || !item.notice.is_empty())
+                    .filter(|item| {
+                        !item.punish.is_empty()
+                            || !item.notice.is_empty()
+                            || item.trading_suspended != 0
+                    })
                     .collect();
                 risk_alerts.set(flagged);
             }

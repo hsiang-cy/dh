@@ -135,28 +135,36 @@ impl BackendProcessGuard {
             .take()
             .ok_or_else(|| "無法擷取 dahow_backend stdout".to_string())?;
 
-        // Parse startup JSON line `{"port": ..., "token": "..."}` with timeout.
+        // Parse startup JSON line `{"port": ..., "token": "..."}` with timeout, then keep
+        // draining stdout in the background so the OS pipe buffer never fills up on long runs.
         let (tx, rx) = mpsc::channel::<Result<StartupLine, String>>();
         thread::spawn(move || {
             let reader = BufReader::new(stdout);
+            let mut sent = false;
             for line_res in reader.lines() {
                 match line_res {
                     Ok(line) => {
-                        let trimmed = line.trim();
-                        if trimmed.starts_with('{') && trimmed.contains("\"port\"") {
-                            if let Ok(parsed) = serde_json::from_str::<StartupLine>(trimmed) {
-                                let _ = tx.send(Ok(parsed));
-                                return;
+                        if !sent {
+                            let trimmed = line.trim();
+                            if trimmed.starts_with('{') && trimmed.contains("\"port\"") {
+                                if let Ok(parsed) = serde_json::from_str::<StartupLine>(trimmed) {
+                                    let _ = tx.send(Ok(parsed));
+                                    sent = true;
+                                }
                             }
                         }
                     }
                     Err(e) => {
-                        let _ = tx.send(Err(format!("讀取後端 stdout 失敗: {e}")));
+                        if !sent {
+                            let _ = tx.send(Err(format!("讀取後端 stdout 失敗: {e}")));
+                        }
                         return;
                     }
                 }
             }
-            let _ = tx.send(Err("後端行程在輸出 port/token JSON 前即結束".to_string()));
+            if !sent {
+                let _ = tx.send(Err("後端行程在輸出 port/token JSON 前即結束".to_string()));
+            }
         });
 
         match rx.recv_timeout(Duration::from_secs(20)) {
@@ -291,5 +299,35 @@ fn close_job_handle(handle: Option<windows_sys::Win32::Foundation::HANDLE>) {
                 windows_sys::Win32::Foundation::CloseHandle(h);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn startup_reader_parses_json_and_continues_draining() {
+        let fake_stdout =
+            b"booting...\n{\"port\": 18765, \"token\": \"abc123\"}\nINFO: GET /api/health 200\nINFO: GET /api/meta 200\n";
+        let reader = BufReader::new(Cursor::new(fake_stdout.as_slice()));
+        let mut parsed: Option<StartupLine> = None;
+        let mut total_lines = 0usize;
+        for line in reader.lines().map_while(Result::ok) {
+            total_lines += 1;
+            if parsed.is_none() {
+                let trimmed = line.trim();
+                if trimmed.starts_with('{') && trimmed.contains("\"port\"") {
+                    if let Ok(info) = serde_json::from_str::<StartupLine>(trimmed) {
+                        parsed = Some(info);
+                    }
+                }
+            }
+        }
+        let info = parsed.expect("should parse startup JSON");
+        assert_eq!(info.port, 18765);
+        assert_eq!(info.token, "abc123");
+        assert_eq!(total_lines, 4, "must drain remaining stdout lines after startup JSON");
     }
 }

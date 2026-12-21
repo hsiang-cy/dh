@@ -1,7 +1,7 @@
 //! Tab 8: SQL 工作台 (Read-Only DuckDB 2.0+ SQL Editor, 10 Zero-Win-Rate Presets,
 //! Schema Browser, Tabular Results Viewer, and UTF-8-SIG CSV Export).
 
-use crate::api::{ApiClient, SqlPresetItem, SqlQueryResponse};
+use crate::api::{ApiClient, SqlPresetItem, SqlQueryResponse, SqlSchemaObject};
 use crate::format::export_csv_file;
 use crate::views::MessageBanner;
 use dioxus::prelude::*;
@@ -10,8 +10,8 @@ use serde_json::Value;
 #[component]
 pub fn SqlStudioView(api: ApiClient) -> Element {
     let mut presets = use_signal(builtin_fallback_presets);
-    let mut tables = use_signal(Vec::<String>::new);
-    let mut views = use_signal(Vec::<String>::new);
+    let mut tables = use_signal(Vec::<SqlSchemaObject>::new);
+    let mut views = use_signal(Vec::<SqlSchemaObject>::new);
 
     let mut sql_text = use_signal(|| builtin_fallback_presets()[0].sql.clone());
     let mut limit_str = use_signal(|| "500".to_string());
@@ -70,13 +70,17 @@ pub fn SqlStudioView(api: ApiClient) -> Element {
                     div { class: "schema-row",
                         span { class: "bold", "TEMP Views：" }
                         for v in views() {
-                            span { class: "pill pill-brand mono", "{v}" }
+                            span { key: "view-{v.name}", class: "pill pill-brand mono",
+                                if v.columns.is_empty() { "{v.name}" } else { "{v.name} ({v.columns.len()})" }
+                            }
                         }
                     }
                     div { class: "schema-row",
                         span { class: "bold", "SQLite Tables：" }
                         for t in tables() {
-                            span { class: "pill pill-neutral mono", "{t}" }
+                            span { key: "tbl-{t.name}", class: "pill pill-neutral mono",
+                                if t.columns.is_empty() { "{t.name}" } else { "{t.name} ({t.columns.len()})" }
+                            }
                         }
                     }
                 }
@@ -252,7 +256,7 @@ fn builtin_fallback_presets() -> Vec<SqlPresetItem> {
             key: "kbar_15m_vwap".into(),
             title: "8. 1 分 K 重採樣 15 分 K + 均價".into(),
             description: "DuckDB time_bucket 聚合 K 線".into(),
-            sql: "SELECT\n    code AS 代碼,\n    time_bucket(INTERVAL '15 minutes', epoch_ns(ts)) AS 時間區間,\n    arg_min(open, ts) AS 開盤,\n    MAX(high) AS 最高,\n    MIN(low) AS 最低,\n    arg_max(close, ts) AS 收盤,\n    SUM(volume) AS 成交量\nFROM kbars\nWHERE region = 'TW'\nGROUP BY 1, 2\nORDER BY 1, 2 DESC\nLIMIT 200;".into(),
+            sql: "SELECT\n    code AS 代碼,\n    strftime(\n        time_bucket(INTERVAL '15 minutes', TIMESTAMP '1970-01-01' + to_microseconds(CAST(ts // 1000 AS BIGINT))),\n        '%Y-%m-%d %H:%M'\n    ) AS 時間區間,\n    arg_min(open, ts) AS 開盤,\n    MAX(high) AS 最高,\n    MIN(low) AS 最低,\n    arg_max(close, ts) AS 收盤,\n    SUM(volume) AS 成交量,\n    ROUND(SUM(amount) / NULLIF(SUM(volume) * 1000.0, 0), 2) AS 區間均價估算\nFROM kbars\nWHERE region = 'TW'\nGROUP BY 1, 2\nORDER BY 1, 2 DESC\nLIMIT 200;".into(),
         },
         SqlPresetItem {
             key: "market_top_turnover".into(),
