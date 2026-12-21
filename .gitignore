@@ -1,0 +1,29 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Secrets & certificates
+.env
+*.env
+*.pfx
+
+# Logs
+*.log
+
+# Local database cache (personal trading data)
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.duckdb
+
+
+
