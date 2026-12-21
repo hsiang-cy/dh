@@ -1,38 +1,28 @@
-//! Shared Python backend lifecycle manager for Dahow Tauri v2.
+//! Pure-Rust embedded backend lifecycle manager for Dahow Tauri v2.
 //!
 //! Responsibilities:
-//! - Respect external backend overrides (`DAHOW_BACKEND_URL` / `DAHOW_BACKEND_TOKEN`).
-//! - Discover the shared `../backend` project, optional `../.env`, and SQLite DB path.
-//! - Spawn `uv run --project <backend_dir> [--env-file <env>] python -m dahow_backend ...`
-//!   hidden (`CREATE_NO_WINDOW` on Windows) and attach to a Windows Job Object.
-//! - Parse the backend's startup stdout JSON line `{"port": ..., "token": "..."}` and verify
-//!   readiness via `GET /api/health`.
-//! - Reliably terminate the backend process tree on restart, app exit, or drop.
+//! - Honor explicit external backend override (`DAHOW_BACKEND_URL` / `DAHOW_BACKEND_TOKEN`) if set.
+//! - Otherwise launch the in-process pure-Rust `axum` HTTP + SSE server backed by
+//!   independent local SQLite WAL (`tauri/data/dahow.db`), `DuckDB` 2.0.1, and strictly
+//!   read-only `shioaji.exe` management — with ZERO Python / `uv` dependency.
+//! - Cleanly shut down the embedded server, streaming hub, and any `shioaji.exe` child process
+//!   on restart, app exit, or drop.
 
-use std::collections::VecDeque;
 use std::env;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
-
 use serde::{Deserialize, Serialize};
+use tokio::sync::oneshot;
+use uuid::Uuid;
 
-use crate::job_object::{attach_kill_on_close, JobObject};
+use crate::config::resolve_default_db_path;
+use crate::server::{start_server, AppState};
 
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
-const HEALTH_POLL_TIMEOUT: Duration = Duration::from_secs(15);
-const CONFIG_WAIT_TIMEOUT: Duration = Duration::from_secs(35);
-const STDERR_RING_CAPACITY: usize = 25;
+const CONFIG_WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Backend connection configuration exposed to the `web-ui` frontend via IPC.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -43,45 +33,21 @@ pub struct BackendConfig {
     pub status: String,
 }
 
-#[derive(Debug, Deserialize)]
-struct StartupPayload {
-    port: u16,
-    #[serde(default)]
-    token: String,
-    #[serde(default)]
-    host: Option<String>,
+struct RunningEmbeddedServer {
+    state: AppState,
+    shutdown_tx: Option<oneshot::Sender<()>>,
+    runtime_thread: Option<thread::JoinHandle<()>>,
 }
 
-struct ManagedChild {
-    child: Child,
-    job_object: Option<JobObject>,
-}
-
-impl ManagedChild {
-    fn terminate(mut self) {
-        let pid = self.child.id();
-
-        // Dropping the Windows Job Object closes its handle and terminates the entire
-        // process tree (`uv.exe` + `python.exe`) atomically via JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.
-        let had_job = self.job_object.is_some();
-        drop(self.job_object.take());
-
-        #[cfg(windows)]
-        if !had_job {
-            // Fallback when Job Object could not be created/assigned: kill process tree.
-            let _ = Command::new("taskkill")
-                .args(["/F", "/T", "/PID", &pid.to_string()])
-                .creation_flags(CREATE_NO_WINDOW)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+impl RunningEmbeddedServer {
+    fn shutdown(mut self) {
+        self.state.shutdown();
+        if let Some(tx) = self.shutdown_tx.take() {
+            let _ = tx.send(());
         }
-
-        #[cfg(not(windows))]
-        let _ = (had_job, pid);
-
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(handle) = self.runtime_thread.take() {
+            let _ = handle.join();
+        }
     }
 }
 
@@ -106,7 +72,7 @@ impl Default for ConfigInner {
 }
 
 struct BackendManager {
-    lifecycle_lock: Mutex<Option<ManagedChild>>,
+    lifecycle_lock: Mutex<Option<RunningEmbeddedServer>>,
     config_lock: Mutex<ConfigInner>,
     config_ready: Condvar,
 }
@@ -137,15 +103,14 @@ impl BackendManager {
     }
 
     fn start_or_attach(&self) -> Result<BackendConfig, String> {
-        let mut child_guard = lock_unpoison(&self.lifecycle_lock);
+        let mut server_guard = lock_unpoison(&self.lifecycle_lock);
         self.set_starting();
 
-        // Terminate any previously managed process before starting a new one.
-        if let Some(old_child) = child_guard.take() {
-            old_child.terminate();
+        if let Some(old_server) = server_guard.take() {
+            old_server.shutdown();
         }
 
-        // 1. Check external backend override first.
+        // 1. Honor explicit external backend override if set.
         if let Ok(raw_url) = env::var("DAHOW_BACKEND_URL") {
             let trimmed = raw_url.trim().trim_end_matches('/').to_string();
             if !trimmed.is_empty() {
@@ -165,10 +130,10 @@ impl BackendManager {
             }
         }
 
-        // 2. Discover local backend paths and spawn Python backend via `uv`.
-        match spawn_and_wait_backend() {
-            Ok((managed, base_url, token)) => {
-                *child_guard = Some(managed);
+        // 2. Start embedded pure-Rust Axum server in-process.
+        match spawn_embedded_server() {
+            Ok((running, base_url, token)) => {
+                *server_guard = Some(running);
                 let status = "running".to_string();
                 self.finish_config(base_url.clone(), token.clone(), status.clone(), false);
                 Ok(BackendConfig {
@@ -202,34 +167,17 @@ impl BackendManager {
             }
         }
 
-        let mut result = BackendConfig {
+        BackendConfig {
             base_url: cfg.base_url.clone(),
             token: cfg.token.clone(),
             status: cfg.status.clone(),
-        };
-        let is_external = cfg.is_external;
-        drop(cfg);
-
-        // Non-blocking liveness check for managed child process.
-        if !is_external && result.status == "running" {
-            if let Ok(mut child_guard) = self.lifecycle_lock.try_lock() {
-                if let Some(managed) = child_guard.as_mut() {
-                    if let Ok(Some(exit_status)) = managed.child.try_wait() {
-                        result.status = format!("stopped ({exit_status})");
-                        let mut cfg_write = lock_unpoison(&self.config_lock);
-                        cfg_write.status.clone_from(&result.status);
-                    }
-                }
-            }
         }
-
-        result
     }
 
     fn shutdown(&self) {
-        let mut child_guard = lock_unpoison(&self.lifecycle_lock);
-        if let Some(managed) = child_guard.take() {
-            managed.terminate();
+        let mut server_guard = lock_unpoison(&self.lifecycle_lock);
+        if let Some(running) = server_guard.take() {
+            running.shutdown();
         }
         let mut cfg = lock_unpoison(&self.config_lock);
         if !cfg.is_external {
@@ -259,13 +207,13 @@ impl BackendState {
         }
     }
 
-    /// Launches backend startup on a background thread so the Tauri window opens immediately.
+    /// Launches embedded backend startup on a background thread so the Tauri window opens immediately.
     pub fn start_async(&self) {
         self.inner.set_starting();
         let manager = Arc::clone(&self.inner);
         thread::spawn(move || {
             if let Err(err) = manager.start_or_attach() {
-                eprintln!("[dahow-tauri] Backend startup failed: {err}");
+                eprintln!("[dahow-tauri] Embedded backend startup failed: {err}");
             }
         });
     }
@@ -295,326 +243,71 @@ fn lock_unpoison<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-#[derive(Debug, Clone)]
-struct DiscoveredPaths {
-    backend_dir: PathBuf,
-    env_file: Option<PathBuf>,
-    db_path: PathBuf,
-}
-
-fn discover_paths() -> Result<DiscoveredPaths, String> {
-    let backend_dir = discover_backend_dir()?;
-    let workspace_root = backend_dir
-        .parent()
-        .map_or_else(|| backend_dir.clone(), Path::to_path_buf);
-
-    let env_file = discover_env_file(&workspace_root, &backend_dir);
-    let db_path = discover_db_path(&workspace_root, &backend_dir);
-
-    Ok(DiscoveredPaths {
-        backend_dir,
-        env_file,
-        db_path,
-    })
-}
-
-fn discover_backend_dir() -> Result<PathBuf, String> {
-    if let Ok(raw) = env::var("DAHOW_BACKEND_DIR") {
+fn resolve_token() -> String {
+    if let Ok(raw) = env::var("DAHOW_BACKEND_TOKEN") {
         let trimmed = raw.trim();
         if !trimmed.is_empty() {
-            let path = PathBuf::from(trimmed);
-            if path.is_dir() {
-                return Ok(path);
-            }
-            return Err(format!(
-                "DAHOW_BACKEND_DIR points to a non-existent directory: {}",
-                path.display()
-            ));
+            return trimmed.to_string();
         }
     }
-
-    let mut roots: Vec<PathBuf> = Vec::new();
-    if let Ok(cwd) = env::current_dir() {
-        roots.push(cwd);
-    }
-    if let Ok(exe) = env::current_exe() {
-        if let Some(parent) = exe.parent() {
-            roots.push(parent.to_path_buf());
-        }
-    }
-
-    for start in roots {
-        let mut cursor: Option<&Path> = Some(start.as_path());
-        for _ in 0..8 {
-            let Some(dir) = cursor else { break };
-            let candidate = dir.join("backend");
-            if candidate.join("pyproject.toml").is_file() {
-                return Ok(candidate);
-            }
-            cursor = dir.parent();
-        }
-    }
-
-    Err(
-        "Could not locate `backend/pyproject.toml`. Set DAHOW_BACKEND_DIR or run from the Dahow workspace."
-            .to_string(),
-    )
+    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
 
-fn discover_env_file(workspace_root: &Path, backend_dir: &Path) -> Option<PathBuf> {
-    if let Ok(raw) = env::var("DAHOW_ENV_FILE") {
-        let trimmed = raw.trim();
-        if !trimmed.is_empty() {
-            let path = PathBuf::from(trimmed);
-            if path.is_file() {
-                return Some(path);
-            }
-        }
-    }
-
-    let root_env = workspace_root.join(".env");
-    if root_env.is_file() {
-        return Some(root_env);
-    }
-
-    let backend_env = backend_dir.join(".env");
-    if backend_env.is_file() {
-        return Some(backend_env);
-    }
-
-    None
-}
-
-fn discover_db_path(workspace_root: &Path, _backend_dir: &Path) -> PathBuf {
-    if let Ok(raw) = env::var("DAHOW_DB_PATH") {
-        let trimmed = raw.trim();
-        if !trimmed.is_empty() {
-            return PathBuf::from(trimmed);
-        }
-    }
-
-    workspace_root.join("data").join("dahow.db")
-}
-
-fn build_backend_command(paths: &DiscoveredPaths, uv_bin: &str, requested_port: u16) -> Command {
-    let mut cmd = Command::new(uv_bin);
-    cmd.arg("run").arg("--project").arg(&paths.backend_dir);
-
-    // Only pass `--env-file` when a `.env` file actually exists so offline mode never fails.
-    if let Some(env_file) = &paths.env_file {
-        cmd.arg("--env-file").arg(env_file);
-    }
-
-    cmd.args([
-        "python",
-        "-m",
-        "dahow_backend",
-        "--host",
-        "127.0.0.1",
-        "--port",
-        &requested_port.to_string(),
-        "--db-path",
-    ])
-    .arg(&paths.db_path)
-    .env("PYTHONUNBUFFERED", "1")
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
-
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-
-    cmd
-}
-
-fn spawn_and_wait_backend() -> Result<(ManagedChild, String, String), String> {
-    let paths = discover_paths()?;
-    let uv_bin = env::var("DAHOW_UV_PATH")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "uv".to_string());
-
+fn spawn_embedded_server() -> Result<(RunningEmbeddedServer, String, String), String> {
+    let db_path = resolve_default_db_path();
+    let token = resolve_token();
     let requested_port: u16 = env::var("DAHOW_BACKEND_PORT")
         .ok()
         .and_then(|s| s.trim().parse::<u16>().ok())
         .unwrap_or(0);
 
-    let mut cmd = build_backend_command(&paths, &uv_bin, requested_port);
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to spawn backend via `{uv_bin}`: {e}"))?;
+    let state =
+        AppState::new(db_path, token.clone()).map_err(|e| format!("SQLite 初始化失敗：{e}"))?;
+    let state_for_thread = state.clone();
 
-    let job_object = attach_kill_on_close(&child);
+    let (ready_tx, ready_rx) =
+        std::sync::mpsc::channel::<Result<(SocketAddr, oneshot::Sender<()>), String>>();
 
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "Failed to capture backend stdout".to_string())?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| "Failed to capture backend stderr".to_string())?;
-
-    let (tx, rx) = mpsc::channel::<StartupPayload>();
-    thread::spawn(move || {
-        let reader = BufReader::new(stdout);
-        let mut sent = false;
-        for line in reader.lines().map_while(Result::ok) {
-            if !sent {
-                if let Some(payload) = parse_startup_line(&line) {
-                    let _ = tx.send(payload);
-                    sent = true;
+    let runtime_thread = thread::Builder::new()
+        .name("dahow-rust-backend".to_string())
+        .spawn(move || {
+            let rt = match tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(rt) => rt,
+                Err(err) => {
+                    let _ = ready_tx.send(Err(format!("建立 Tokio runtime 失敗：{err}")));
+                    return;
                 }
-            }
-        }
-    });
+            };
 
-    let stderr_tail = Arc::new(Mutex::new(VecDeque::<String>::with_capacity(
-        STDERR_RING_CAPACITY,
-    )));
-    let stderr_tail_writer = Arc::clone(&stderr_tail);
-    thread::spawn(move || {
-        let reader = BufReader::new(stderr);
-        for line in reader.lines().map_while(Result::ok) {
-            let mut ring = lock_unpoison(&stderr_tail_writer);
-            if ring.len() >= STDERR_RING_CAPACITY {
-                ring.pop_front();
-            }
-            ring.push_back(line);
-        }
-    });
+            rt.block_on(async move {
+                match start_server(state_for_thread, requested_port).await {
+                    Ok((addr, shutdown_tx, handle)) => {
+                        let _ = ready_tx.send(Ok((addr, shutdown_tx)));
+                        let _ = handle.await;
+                    }
+                    Err(err) => {
+                        let _ = ready_tx.send(Err(err));
+                    }
+                }
+            });
+        })
+        .map_err(|e| format!("建立後端執行緒失敗：{e}"))?;
 
-    let mut managed = ManagedChild { child, job_object };
-    let payload = match wait_for_startup_payload(&mut managed, &rx, requested_port, &stderr_tail) {
-        Ok(payload) => payload,
-        Err(err) => {
-            managed.terminate();
-            return Err(err);
-        }
+    let (addr, shutdown_tx) = ready_rx
+        .recv_timeout(Duration::from_secs(15))
+        .map_err(|e| format!("等待內嵌 Rust 後端啟動逾時：{e}"))??;
+
+    let base_url = format!("http://{addr}");
+    let running = RunningEmbeddedServer {
+        state,
+        shutdown_tx: Some(shutdown_tx),
+        runtime_thread: Some(runtime_thread),
     };
 
-    let host = payload
-        .host
-        .as_deref()
-        .map(str::trim)
-        .filter(|h| !h.is_empty())
-        .unwrap_or("127.0.0.1");
-    let base_url = format!("http://{host}:{}", payload.port);
-
-    if let Err(err) = wait_for_health(&mut managed, host, payload.port, &payload.token, &stderr_tail)
-    {
-        managed.terminate();
-        return Err(err);
-    }
-
-    Ok((managed, base_url, payload.token))
-}
-
-fn wait_for_startup_payload(
-    managed: &mut ManagedChild,
-    rx: &mpsc::Receiver<StartupPayload>,
-    requested_port: u16,
-    stderr_tail: &Arc<Mutex<VecDeque<String>>>,
-) -> Result<StartupPayload, String> {
-    let deadline = Instant::now() + STARTUP_TIMEOUT;
-
-    loop {
-        match rx.recv_timeout(Duration::from_millis(120)) {
-            Ok(payload) => return Ok(payload),
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                // Fallback health polling if an explicit non-zero port was requested.
-                if requested_port != 0 && check_health_host_port("127.0.0.1", requested_port, "") {
-                    return Ok(StartupPayload {
-                        port: requested_port,
-                        token: String::new(),
-                        host: Some("127.0.0.1".to_string()),
-                    });
-                }
-
-                if let Ok(Some(exit_status)) = managed.child.try_wait() {
-                    let tail = format_stderr_tail(stderr_tail);
-                    return Err(format!("Backend exited early with {exit_status}.{tail}"));
-                }
-
-                if Instant::now() >= deadline {
-                    let tail = format_stderr_tail(stderr_tail);
-                    return Err(format!(
-                        "Timed out waiting for backend startup JSON after {}s.{tail}",
-                        STARTUP_TIMEOUT.as_secs()
-                    ));
-                }
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                if requested_port != 0 && check_health_host_port("127.0.0.1", requested_port, "") {
-                    return Ok(StartupPayload {
-                        port: requested_port,
-                        token: String::new(),
-                        host: Some("127.0.0.1".to_string()),
-                    });
-                }
-                let exit_note = managed
-                    .child
-                    .try_wait()
-                    .ok()
-                    .flatten()
-                    .map_or_else(|| "stdout closed".to_string(), |s| format!("exited with {s}"));
-                let tail = format_stderr_tail(stderr_tail);
-                return Err(format!(
-                    "Backend did not emit startup JSON ({exit_note}).{tail}"
-                ));
-            }
-        }
-    }
-}
-
-fn wait_for_health(
-    managed: &mut ManagedChild,
-    host: &str,
-    port: u16,
-    token: &str,
-    stderr_tail: &Arc<Mutex<VecDeque<String>>>,
-) -> Result<(), String> {
-    let deadline = Instant::now() + HEALTH_POLL_TIMEOUT;
-    while Instant::now() < deadline {
-        if check_health_host_port(host, port, token) {
-            return Ok(());
-        }
-        if let Ok(Some(exit_status)) = managed.child.try_wait() {
-            let tail = format_stderr_tail(stderr_tail);
-            return Err(format!(
-                "Backend exited with {exit_status} before `/api/health` became ready.{tail}"
-            ));
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
-
-    let tail = format_stderr_tail(stderr_tail);
-    Err(format!(
-        "Backend at http://{host}:{port} did not pass `/api/health` within {}s.{tail}",
-        HEALTH_POLL_TIMEOUT.as_secs()
-    ))
-}
-
-fn format_stderr_tail(ring: &Arc<Mutex<VecDeque<String>>>) -> String {
-    let guard = lock_unpoison(ring);
-    if guard.is_empty() {
-        return String::new();
-    }
-    let joined = guard.iter().cloned().collect::<Vec<_>>().join(" | ");
-    format!(" stderr: {joined}")
-}
-
-fn parse_startup_line(line: &str) -> Option<StartupPayload> {
-    let trimmed = line.trim();
-    if !trimmed.starts_with('{') || !trimmed.ends_with('}') {
-        return None;
-    }
-    let payload: StartupPayload = serde_json::from_str(trimmed).ok()?;
-    if payload.port == 0 {
-        return None;
-    }
-    Some(payload)
+    Ok((running, base_url, token))
 }
 
 fn check_health_url(base_url: &str, token: &str) -> bool {
@@ -653,9 +346,8 @@ fn check_health_host_port(host: &str, port: u16, token: &str) -> bool {
     let _ = stream.set_read_timeout(Some(Duration::from_millis(800)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
 
-    let mut request = format!(
-        "GET /api/health HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n"
-    );
+    let mut request =
+        format!("GET /api/health HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n");
     if !token.is_empty() {
         request.push_str("X-Dahow-Token: ");
         request.push_str(token);
@@ -691,22 +383,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_valid_startup_json() {
-        let payload = parse_startup_line(r#"{"port": 54321, "token": "secret-tok"}"#)
-            .expect("should parse valid startup JSON");
-        assert_eq!(payload.port, 54321);
-        assert_eq!(payload.token, "secret-tok");
-        assert_eq!(payload.host, None);
-    }
-
-    #[test]
-    fn ignores_non_json_or_zero_port_lines() {
-        assert!(parse_startup_line("INFO: Uvicorn running on http://127.0.0.1:8000").is_none());
-        assert!(parse_startup_line(r#"{"port": 0, "token": "abc"}"#).is_none());
-        assert!(parse_startup_line(r#"{"status": "ok"}"#).is_none());
-    }
-
-    #[test]
     fn parses_http_host_and_port() {
         assert_eq!(
             parse_http_host_port("http://127.0.0.1:8765"),
@@ -721,7 +397,9 @@ mod tests {
 
     #[test]
     fn detects_http_200_status_line() {
-        assert!(is_http_200("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"));
+        assert!(is_http_200(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+        ));
         assert!(!is_http_200("HTTP/1.1 503 Service Unavailable\r\n"));
         assert!(!is_http_200(""));
     }

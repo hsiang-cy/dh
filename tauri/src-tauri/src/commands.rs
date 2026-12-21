@@ -21,7 +21,7 @@ pub async fn get_backend_config(state: State<'_, BackendState>) -> Result<Backen
         .map_err(|e| format!("Failed to join backend config task: {e}"))
 }
 
-/// Restarts the managed Python backend process and returns the updated config.
+/// Restarts the embedded pure-Rust backend server and returns the updated config.
 #[tauri::command]
 pub async fn restart_backend(state: State<'_, BackendState>) -> Result<BackendConfig, String> {
     let backend = state.inner().clone();

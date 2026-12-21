@@ -1,6 +1,13 @@
-mod backend;
+pub mod analytics;
+pub mod backend;
 mod commands;
-mod job_object;
+pub mod config;
+pub mod job_object;
+pub mod server;
+pub mod shioaji;
+pub mod storage;
+pub mod stream_hub;
+pub mod sync_engine;
 
 use backend::BackendState;
 use tauri::{Manager, RunEvent};

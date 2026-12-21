@@ -1,5 +1,5 @@
-//! Windows Job Object wrapper ensuring the spawned `uv` + Python backend
-//! process tree is reliably terminated whenever the Tauri application exits
+//! Windows Job Object wrapper ensuring any spawned child process (such as `shioaji.exe`)
+//! is reliably terminated whenever the Tauri application exits
 //! (including crashes or forced termination).
 
 use std::process::Child;
