@@ -7,6 +7,7 @@
 //! - Taiwan stock color semantics: Red = gain/up, Green = loss/down.
 
 mod api;
+mod backend;
 mod backend_proc;
 mod charts;
 mod format;
@@ -33,8 +34,8 @@ const APP_CSS: &str = include_str!("styles.css");
 static BACKEND_CFG: OnceLock<BackendConfig> = OnceLock::new();
 
 fn main() {
-    // Auto-spawn shared Python `dahow_backend` (or attach via DAHOW_BACKEND_URL).
-    // The guard remains alive for the full lifetime of `main()` and cleans up via Drop + Windows Job Object.
+    // Launch the self-contained in-process pure-Rust backend (or attach via DAHOW_BACKEND_URL).
+    // The guard remains alive for the full lifetime of `main()` and cleans up any managed shioaji.exe on Drop.
     let _backend_guard = BackendProcessGuard::start_or_attach();
     let _ = BACKEND_CFG.set(_backend_guard.config.clone());
 
