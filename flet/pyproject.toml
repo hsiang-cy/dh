@@ -9,3 +9,50 @@ dependencies = [
     "flet>=1.0.4",
     "shioaji>=1.8.1",
 ]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
+]
+
+[tool.ruff]
+target-version = "py314"
+line-length = 120
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    # Incompatible with ruff format (recommended by Ruff docs)
+    "COM812",
+    # Mutually incompatible docstring rules (prefer D211 and D212)
+    "D203",
+    "D213",
+    # Traditional Chinese (CJK) UI text, comments, and docstrings use fullwidth punctuation and '。'
+    "D400",
+    "D415",
+    "RUF001",
+    "RUF002",
+    "RUF003",
+    # Personal desktop app does not require per-file copyright headers
+    "CPY001",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Standalone CLI helper scripts legitimately print to stdout
+"src/history.py" = ["T201"]
+"src/main.py" = ["T201"]
+
+[tool.ty.environment]
+python-version = "3.14"
+root = ["./src"]
+
+[tool.ty.src]
+include = ["src"]
+
+[tool.ty.rules]
+all = "error"
+
+[tool.ty.terminal]
+error-on-warning = true

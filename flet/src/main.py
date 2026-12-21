@@ -1,8 +1,14 @@
+"""模擬環境快速連線測試腳本（唯讀模式）。"""
+
+from __future__ import annotations
+
 import os
+
 import shioaji as sj
 
 
-def main():
+def main() -> None:
+    """登入 Shioaji 模擬環境並查詢 2330 快照。"""
     api = sj.Shioaji(simulation=True)
     try:
         accounts = api.login(
@@ -15,7 +21,8 @@ def main():
         print("Usage:", api.usage())
 
         contract = api.contracts.get("2330")
-        print("2330 Snapshot:", api.snapshots([contract]))
+        if contract is not None:
+            print("2330 Snapshot:", api.snapshots([contract]))
     finally:
         api.logout()
         print("Logout success!")
