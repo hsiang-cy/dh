@@ -6,7 +6,7 @@
 
 - **前端載入 (`src-tauri/tauri.conf.json`)**
   - 開發模式 (`devUrl`)：`http://localhost:5173`（`beforeDevCommand`: `pnpm --dir ../web-ui dev`）
-  - 建置產物 (`frontendDist`)：`../web-ui/dist`（`beforeBuildCommand`: `pnpm --dir ../web-ui build`）
+  - 建置產物 (`frontendDist`)：`../../web-ui/dist`（相對於 `src-tauri/`；`beforeBuildCommand`: `pnpm --dir ../web-ui build`）
 - **共用後端生命週期 (`src-tauri/src/backend.rs`、`job_object.rs`)**
   - 啟動時自動探索 `../backend`（或透過 `DAHOW_BACKEND_DIR` 覆寫），以隱藏視窗（Windows `CREATE_NO_WINDOW`）啟動：
     ```powershell
