@@ -1,8 +1,8 @@
 //! Shared Python backend daemon process manager.
 //!
 //! - If `DAHOW_BACKEND_URL` is set, attaches directly to that running backend (with optional `DAHOW_BACKEND_TOKEN`).
-//! - Otherwise, auto-spawns `uv run --project ../backend [--env-file ../flet/.env] python -m dahow_backend
-//!   --host 127.0.0.1 --port 0 --db-path ../flet/data/dahow.db` with `CREATE_NO_WINDOW` on Windows,
+//! - Otherwise, auto-spawns `uv run --project ../backend [--env-file ../.env] python -m dahow_backend
+//!   --host 127.0.0.1 --port 0 --db-path ../data/dahow.db` with `CREATE_NO_WINDOW` on Windows,
 //!   parses the flushed startup JSON line `{"port": ..., "token": "..."}`, and binds the child to a
 //!   Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) + `Drop` guard so no orphan Python process remains.
 
@@ -91,17 +91,29 @@ impl BackendProcessGuard {
             ));
         }
 
-        let env_file = root.join("flet").join(".env");
+        let env_file = env::var("DAHOW_ENV_FILE")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+            .filter(|p| p.is_file())
+            .or_else(|| {
+                let root_env = root.join(".env");
+                root_env.is_file().then_some(root_env)
+            })
+            .or_else(|| {
+                let backend_env = backend_dir.join(".env");
+                backend_env.is_file().then_some(backend_env)
+            });
         let db_path = env::var("DAHOW_DB_PATH")
             .ok()
             .filter(|s| !s.trim().is_empty())
             .map(PathBuf::from)
-            .unwrap_or_else(|| root.join("flet").join("data").join("dahow.db"));
+            .unwrap_or_else(|| root.join("data").join("dahow.db"));
 
         let mut cmd = Command::new("uv");
         cmd.arg("run").arg("--project").arg(&backend_dir);
-        if env_file.is_file() {
-            cmd.arg("--env-file").arg(&env_file);
+        if let Some(env_path) = &env_file {
+            cmd.arg("--env-file").arg(env_path);
         }
         cmd.args([
             "python",
@@ -234,7 +246,7 @@ fn walk_up_for_repo(start: &Path) -> Option<PathBuf> {
     let mut current = Some(start);
     for _ in 0..6 {
         let dir = current?;
-        if dir.join("backend").is_dir() || dir.join("flet").is_dir() {
+        if dir.join("backend").is_dir() {
             return Some(dir.to_path_buf());
         }
         current = dir.parent();

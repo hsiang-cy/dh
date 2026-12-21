@@ -58,13 +58,13 @@ def resolve_default_db_path() -> Path:
 
     優先順序：
     1. 環境變數 `DAHOW_DB_PATH`
-    2. 相對工作區根目錄之 `../flet/data/dahow.db`（由 `backend/src/dahow_backend/config.py` 向上 3 層）
+    2. 相對工作區根目錄之 `data/dahow.db`（由 `backend/src/dahow_backend/config.py` 向上 3 層）
     """
     env_path = os.environ.get("DAHOW_DB_PATH", "").strip()
     if env_path:
         return Path(env_path).expanduser().resolve()
     repo_root = Path(__file__).resolve().parents[3]
-    return (repo_root / "flet" / "data" / "dahow.db").resolve()
+    return (repo_root / "data" / "dahow.db").resolve()
 
 
 def is_tw_trading_limits_window(now: dt.datetime | None = None) -> bool:

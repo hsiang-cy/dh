@@ -859,7 +859,7 @@ def create_app(config: BackendConfig | None = None) -> FastAPI:  # noqa: C901, P
         opts = (code_list, params.region, params.security_type, params.quote_type, params.intraday_odd)
         return EventSourceResponse(_sse_stream_generator(request, adhoc_opts=opts))
 
-    # ---------------- 選擇性靜態 SPA 託管（--static-dir，供 CEF / 瀏覽器同源載入） ----------------
+    # ---------------- 選擇性靜態 SPA 託管（--static-dir，供本機瀏覽器同源載入） ----------------
     if static_dir is not None and static_dir.is_dir():
         resolved_static = static_dir.resolve()
         index_html_path = resolved_static / "index.html"

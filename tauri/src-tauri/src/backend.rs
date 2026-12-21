@@ -2,7 +2,7 @@
 //!
 //! Responsibilities:
 //! - Respect external backend overrides (`DAHOW_BACKEND_URL` / `DAHOW_BACKEND_TOKEN`).
-//! - Discover the shared `../backend` project, optional `../flet/.env`, and SQLite DB path.
+//! - Discover the shared `../backend` project, optional `../.env`, and SQLite DB path.
 //! - Spawn `uv run --project <backend_dir> [--env-file <env>] python -m dahow_backend ...`
 //!   hidden (`CREATE_NO_WINDOW` on Windows) and attach to a Windows Job Object.
 //! - Parse the backend's startup stdout JSON line `{"port": ..., "token": "..."}` and verify
@@ -372,9 +372,9 @@ fn discover_env_file(workspace_root: &Path, backend_dir: &Path) -> Option<PathBu
         }
     }
 
-    let flet_env = workspace_root.join("flet").join(".env");
-    if flet_env.is_file() {
-        return Some(flet_env);
+    let root_env = workspace_root.join(".env");
+    if root_env.is_file() {
+        return Some(root_env);
     }
 
     let backend_env = backend_dir.join(".env");
@@ -385,7 +385,7 @@ fn discover_env_file(workspace_root: &Path, backend_dir: &Path) -> Option<PathBu
     None
 }
 
-fn discover_db_path(workspace_root: &Path, backend_dir: &Path) -> PathBuf {
+fn discover_db_path(workspace_root: &Path, _backend_dir: &Path) -> PathBuf {
     if let Ok(raw) = env::var("DAHOW_DB_PATH") {
         let trimmed = raw.trim();
         if !trimmed.is_empty() {
@@ -393,17 +393,7 @@ fn discover_db_path(workspace_root: &Path, backend_dir: &Path) -> PathBuf {
         }
     }
 
-    let flet_dir = workspace_root.join("flet");
-    if flet_dir.is_dir() {
-        return flet_dir.join("data").join("dahow.db");
-    }
-
-    let root_data = workspace_root.join("data");
-    if root_data.is_dir() {
-        return root_data.join("dahow.db");
-    }
-
-    backend_dir.join("data").join("dahow.db")
+    workspace_root.join("data").join("dahow.db")
 }
 
 fn build_backend_command(paths: &DiscoveredPaths, uv_bin: &str, requested_port: u16) -> Command {
