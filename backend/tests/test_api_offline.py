@@ -291,7 +291,7 @@ def test_kbars_market_risk_and_csv_export(db_copy: Path, client: TestClient) -> 
     )
     kb_res = client.get(
         "/api/market/kbars",
-        params={"code": "2330", "region": "TW", "interval": "15m"},
+        params={"code": "2330", "region": "TW", "interval": "15m", "start": "2025-12-01", "end": "2026-12-31"},
         headers=_headers(),
     )
     assert kb_res.status_code == 200

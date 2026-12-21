@@ -187,7 +187,10 @@ ORDER BY points DESC;""",
         "1 分 K 棒即時重採樣（15 分 K + VWAP，DuckDB time_bucket）",
         """SELECT
     code AS 代碼,
-    time_bucket(INTERVAL '15 minutes', epoch_ns(ts)) AS 時間區間,
+    strftime(
+        time_bucket(INTERVAL '15 minutes', TIMESTAMP '1970-01-01' + to_microseconds(CAST(ts // 1000 AS BIGINT))),
+        '%Y-%m-%d %H:%M'
+    ) AS 時間區間,
     arg_min(open, ts) AS 開盤,
     MAX(high) AS 最高,
     MIN(low) AS 最低,
@@ -1003,6 +1006,8 @@ class AnalyticsEngine:
             "pnl_asc": "pnl ASC, date DESC",
             "ratio_desc": "return_pct DESC, date DESC",
             "ratio_asc": "return_pct ASC, date DESC",
+            "return_desc": "return_pct DESC, date DESC",
+            "return_asc": "return_pct ASC, date DESC",
         }
         order_sql = order_map.get(q.sort_by, "date DESC, id DESC")
         offset = max(0, (q.page - 1) * q.page_size)
@@ -1145,6 +1150,8 @@ class AnalyticsEngine:
                     "name": r["name"],
                     "cond": "All",
                     "quantity": r["shares"],
+                    "entry_price": (float(r["buy_cost"] or 0.0) / float(r["shares"])) if r["shares"] else 0.0,
+                    "cover_price": (float(r["sell_amount"] or 0.0) / float(r["shares"])) if r["shares"] else 0.0,
                     "entry_cost": r["buy_cost"],
                     "cover_cost": r["sell_amount"],
                     "buy_cost": r["buy_cost"],
@@ -1191,6 +1198,7 @@ class AnalyticsEngine:
                         ms.change_type AS snap_change_type,
                         ms.total_volume AS snap_total_volume,
                         ms.total_amount AS snap_total_amount,
+                        ms.volume_ratio AS snap_volume_ratio,
                         ms.buy_price AS snap_buy_price,
                         ms.sell_price AS snap_sell_price,
                         ms.ext_close AS snap_ext_close,
@@ -1227,6 +1235,7 @@ class AnalyticsEngine:
                     "change_type": row["snap_change_type"],
                     "total_volume": row["snap_total_volume"],
                     "total_amount": row["snap_total_amount"],
+                    "volume_ratio": row["snap_volume_ratio"],
                     "buy_price": row["snap_buy_price"],
                     "sell_price": row["snap_sell_price"],
                     "ext_close": row["snap_ext_close"],
@@ -1395,13 +1404,14 @@ class AnalyticsEngine:
         norm_code = query.code.strip().upper()
         bucket_expr = _INTERVAL_BUCKET_MAP.get(query.interval.lower(), "INTERVAL '1 day'")
 
+        ts_expr = "TIMESTAMP '1970-01-01' + to_microseconds(CAST(ts // 1000 AS BIGINT))"
         clauses = ["region = ?", "code = ?"]
         params: list[Any] = [reg, norm_code]
         if query.start:
-            clauses.append("strftime(epoch_ns(ts), '%Y-%m-%d') >= ?")
+            clauses.append(f"strftime({ts_expr}, '%Y-%m-%d') >= ?")
             params.append(query.start[:10])
         if query.end:
-            clauses.append("strftime(epoch_ns(ts), '%Y-%m-%d') <= ?")
+            clauses.append(f"strftime({ts_expr}, '%Y-%m-%d') <= ?")
             params.append(query.end[:10])
         where_sql = "WHERE " + " AND ".join(clauses)
 
@@ -1410,7 +1420,7 @@ class AnalyticsEngine:
                 f"""
                 WITH resampled AS (
                     SELECT
-                        time_bucket({bucket_expr}, epoch_ns(ts)) AS bucket_ts,
+                        time_bucket({bucket_expr}, {ts_expr}) AS bucket_ts,
                         arg_min(open, ts) AS open,
                         MAX(high) AS high,
                         MIN(low) AS low,
@@ -1530,9 +1540,14 @@ class AnalyticsEngine:
         q = query or DailyQuotesQuery()
         order_map = {
             "amount_desc": "dq.amount DESC",
+            "amount": "dq.amount DESC",
             "volume_desc": "dq.volume DESC",
+            "volume": "dq.volume DESC",
             "amplitude_desc": "amplitude_pct DESC",
+            "amplitude": "amplitude_pct DESC",
             "change_desc": "change_pct DESC",
+            "close_desc": "dq.close DESC",
+            "close": "dq.close DESC",
             "code_asc": "dq.code ASC",
         }
         order_sql = order_map.get(q.sort_by, "dq.amount DESC")
