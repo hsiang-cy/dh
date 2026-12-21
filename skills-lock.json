@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "jujutsu-workflow": {
+      "commit": "32a4aac1b515b9ad97b914f855351f741e7ca633",
+      "computedHash": "c58d81178b828a27d90f8d74c8bc4eeeea246696729cf6b5f5c46a6b8c1a1fc0",
+      "skillPath": "skills/jujutsu-workflow/SKILL.md",
+      "source": "lufox-digital/jujutsu-workflow-skill",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
