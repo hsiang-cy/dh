@@ -36,14 +36,15 @@
 
 | 目錄 | 技術棧 | 品質檢查要求 |
 | :--- | :--- | :--- |
-| `backend/` | 共用 Python 3.14 FastAPI/SSE 唯讀後端（Shioaji 1.8.1 + SQLite WAL + DuckDB 2.0+） | `uv run ruff check`、`uv run ruff format --check`、`uv run ty check`、`uv run pytest` |
-| `web-ui/` | React 19 + Astryx (`@astryxdesign/core`) + Tailwind v4 + Vite 8 | `pnpm exec tsc --noEmit`、`pnpm run build`、`pnpm exec astryx doctor --built .` 0 失敗 |
-| `tauri/` | Tauri v2 + WebView2 桌面殼層（載入 `web-ui/`） | `cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build` |
-| `Dioxus/` | 無 WebView 的 Dioxus Native (`0.7.10`, Blitz + WGPU) 原生應用 | `cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build`、確認零 WebView 依賴 |
+| `tauri/` | 獨立自足 Tauri v2 + React 19 / Astryx (`@astryxdesign/core`) + 純 Rust 後端（`axum` + `rusqlite` + DuckDB 2.0.1 + 唯讀 `shioaji.exe server`） | `pnpm exec tsc --noEmit`、`pnpm run build`、`pnpm exec astryx doctor --built .` 0 失敗；`src-tauri` 內 `cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build --features tauri/custom-protocol` |
+| `Dioxus/` | 獨立自足 Dioxus Native (`0.7.10`, Blitz + WGPU，零 WebView) + 純 Rust 後端（`axum` + `rusqlite` + DuckDB 2.0.1 + 唯讀 `shioaji.exe server`） | `cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build`、確認零 WebView 依賴 |
+| `backend/` | 舊版 Python 3.14 FastAPI/SSE 唯讀後端（暫留對照參考） | `uv run ruff check`、`uv run ruff format --check`、`uv run ty check`、`uv run pytest` |
 
-本地機密與資料檔預設位於專案根目錄（已由 `.gitignore` 排除）：
-- `.env`：Shioaji 唯讀金鑰（`SJ_API_KEY`、`SJ_SEC_KEY`）
-- `data/dahow.db`：共用 SQLite WAL 資料庫
+本地機密、資料庫與原生二進位依賴（皆已由 `.gitignore` 排除，不入版控）：
+- `.env`：共用 Shioaji 唯讀金鑰（`SJ_API_KEY`、`SJ_SEC_KEY`）
+- `tauri/data/dahow.db`、`Dioxus/data/dahow.db`：兩者各自獨立的 SQLite WAL 資料庫
+- `tools/shioaji.exe`：Shioaji 1.8.1 官方獨立執行檔（唯讀 HTTP/SSE 伺服器）
+- `tools/duckdb/`：DuckDB `v2.0.1` 官方預編譯共享函式庫（`duckdb.dll` / `duckdb.lib` / `duckdb.h`）
 
 詳細規格請參閱：
 - `docs/shioaji_readonly_spec.md`（Shioaji 1.8.1 唯讀 API、SQLite Schema、DuckDB 視圖與 8 頁籤功能規格）
