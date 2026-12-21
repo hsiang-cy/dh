@@ -27,6 +27,8 @@ data/
 
 # Local native runtime binaries (shioaji.exe & prebuilt libduckdb DLL/LIB)
 tools/
+/*.exe
+/*.dll
 
 
 
