@@ -2,18 +2,39 @@
   "name": "dahow-tauri",
   "version": "0.1.0",
   "private": true,
-  "description": "Dahow 永豐金唯讀交易與行情分析 — Tauri v2 桌面殼層",
+  "type": "module",
+  "description": "Dahow 永豐金唯讀交易與行情分析 — 獨立 Tauri v2 + 純 Rust 後端桌面應用",
   "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "astryx": "node node_modules/@astryxdesign/cli/clients/cli/bin/astryx.mjs",
     "tauri": "tauri",
-    "dev": "tauri dev",
-    "build": "tauri build"
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build"
   },
   "dependencies": {
+    "@astryxdesign/core": "0.7.31",
+    "@astryxdesign/theme-neutral": "0.7.31",
+    "@stylexjs/stylex": "^0.19.2",
     "@tauri-apps/api": "2.13.0",
     "@tauri-apps/plugin-dialog": "^2.6.0",
-    "@tauri-apps/plugin-opener": "^2.5.0"
+    "@tauri-apps/plugin-opener": "^2.5.0",
+    "echarts": "^5.6.0",
+    "lightweight-charts": "^5.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "2.13.1"
+    "@astryxdesign/cli": "0.7.31",
+    "@tailwindcss/vite": "^4.3.5",
+    "@tauri-apps/cli": "2.13.1",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^5.2.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.8.3",
+    "vite": "^8.4.5"
   }
 }

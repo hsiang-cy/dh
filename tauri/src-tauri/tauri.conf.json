@@ -4,10 +4,10 @@
   "version": "0.1.0",
   "identifier": "com.dahow.desktop",
   "build": {
-    "beforeDevCommand": "pnpm --dir ../web-ui dev",
+    "beforeDevCommand": "pnpm run dev",
     "devUrl": "http://localhost:5173",
-    "beforeBuildCommand": "pnpm --dir ../web-ui build",
-    "frontendDist": "../../web-ui/dist"
+    "beforeBuildCommand": "pnpm run build",
+    "frontendDist": "../dist"
   },
   "app": {
     "windows": [

@@ -1,7 +1,15 @@
-# Node / pnpm
+# Node / pnpm / Vite
 node_modules/
+dist/
 pnpm-debug.log*
 npm-debug.log*
+
+# Local SQLite database cache
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
 
 # Rust / Tauri build artifacts
 src-tauri/target/
