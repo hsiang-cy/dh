@@ -54,6 +54,7 @@ export function RiskChipTab({
 
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [creditNotice, setCreditNotice] = useState<string | null>(null);
 
   const loadRadar = useCallback(async () => {
     setLoading(true);
@@ -63,6 +64,19 @@ export function RiskChipTab({
       setRadar(Array.isArray(rows) ? rows : []);
     } catch (err) {
       setError(err instanceof Error ? err.message : '無法載入風險雷達');
+    } finally {
+      setLoading(false);
+    }
+  }, [api]);
+
+  const loadCachedCredit = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const rows = await api.getCredit();
+      setCreditRows(Array.isArray(rows) ? rows : []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '無法載入已快取資券餘額');
     } finally {
       setLoading(false);
     }
@@ -107,12 +121,14 @@ export function RiskChipTab({
   useEffect(() => {
     if (subTab === 'radar') {
       void loadRadar();
+    } else if (subTab === 'credit') {
+      void loadCachedCredit();
     } else if (subTab === 'punish' || subTab === 'notice') {
       void loadRegulatory(false);
     } else if (subTab === 'index') {
       void loadIndexComponents(false);
     }
-  }, [subTab, loadRadar, loadRegulatory, loadIndexComponents, refreshNonce]);
+  }, [subTab, loadRadar, loadCachedCredit, loadRegulatory, loadIndexComponents, refreshNonce]);
 
   const handleRefreshCredit = async () => {
     const codes = creditCodes
@@ -122,9 +138,15 @@ export function RiskChipTab({
     if (codes.length === 0) return;
     setLoading(true);
     setError(null);
+    setCreditNotice(null);
     try {
-      const rows = await api.refreshCredit(codes);
-      setCreditRows(Array.isArray(rows) ? rows : []);
+      const res = await api.refreshCredit(codes);
+      setCreditRows(Array.isArray(res.items) ? res.items : []);
+      setCreditNotice(
+        res.offline
+          ? `目前為離線模式，顯示 ${res.items.length} 檔已快取之資券餘額。`
+          : `已更新 ${res.credit_count} 檔資券餘額與 ${res.short_source_count} 檔或有券源。`,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : '資券餘額查詢失敗');
     } finally {
@@ -137,7 +159,7 @@ export function RiskChipTab({
       const groups = [...(indexData?.industries || [])].sort((a, b) => a.points - b.points);
       return {
         tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-        grid: { left: 112, right: 32, top: 16, bottom: 28 },
+        grid: { left: 16, right: 32, top: 16, bottom: 28, containLabel: true },
         xAxis: {
           type: 'value',
           name: '貢獻點數',
@@ -188,20 +210,28 @@ export function RiskChipTab({
         renderCell: (r: RiskRadarRow) => <Badge variant="info" label={r.sources || '追蹤'} />,
       },
       {
-        key: 'punish',
+        key: 'punish_status',
         header: '處置狀態',
-        renderCell: (r: RiskRadarRow) =>
-          r.punish ? (
-            <Badge variant="error" label={`${r.punish} ${r.punish_end_date || ''}`.trim()} />
+        renderCell: (r: RiskRadarRow) => {
+          const status = r.punish_status || r.punish;
+          return status ? (
+            <Badge variant="error" label={`${status} ${r.punish_end_date || ''}`.trim()} />
           ) : (
             <Text color="secondary">正常</Text>
-          ),
+          );
+        },
       },
       {
-        key: 'notice',
+        key: 'notice_status',
         header: '注意狀態',
-        renderCell: (r: RiskRadarRow) =>
-          r.notice ? <Badge variant="warning" label={r.notice} /> : <Text color="secondary">正常</Text>,
+        renderCell: (r: RiskRadarRow) => {
+          const status = r.notice_status || r.notice;
+          return status ? (
+            <Badge variant="warning" label={status} />
+          ) : (
+            <Text color="secondary">正常</Text>
+          );
+        },
       },
       {
         key: 'margin_unit',
@@ -386,7 +416,7 @@ export function RiskChipTab({
         header: '權重%',
         align: 'end' as const,
         renderCell: (g: IndexIndustryGroup) => (
-          <Text hasTabularNumbers>{(g.reference_weight_ppm / 10000).toFixed(2)}%</Text>
+          <Text hasTabularNumbers>{((g.reference_weight_ppm ?? 0) / 10000).toFixed(2)}%</Text>
         ),
       },
       {
@@ -394,7 +424,7 @@ export function RiskChipTab({
         header: '成交占比%',
         align: 'end' as const,
         renderCell: (g: IndexIndustryGroup) => (
-          <Text hasTabularNumbers>{(g.amount_share_bps / 100).toFixed(2)}%</Text>
+          <Text hasTabularNumbers>{((g.amount_share_bps ?? 0) / 100).toFixed(2)}%</Text>
         ),
       },
       {
@@ -451,7 +481,7 @@ export function RiskChipTab({
         header: '權重%',
         align: 'end' as const,
         renderCell: (c: IndexComponentRow) => (
-          <Text hasTabularNumbers>{(c.reference_weight_ppm / 10000).toFixed(2)}%</Text>
+          <Text hasTabularNumbers>{((c.reference_weight_ppm ?? 0) / 10000).toFixed(2)}%</Text>
         ),
       },
       {
@@ -459,7 +489,7 @@ export function RiskChipTab({
         header: '成交額(億)',
         align: 'end' as const,
         renderCell: (c: IndexComponentRow) => (
-          <Text hasTabularNumbers>{(c.total_amount / 1e8).toFixed(2)}</Text>
+          <Text hasTabularNumbers>{((c.total_amount ?? 0) / 1e8).toFixed(2)}</Text>
         ),
       },
     ],
@@ -535,6 +565,9 @@ export function RiskChipTab({
               />
             </HStack>
           </Card>
+          {creditNotice ? (
+            <Banner status="info" title="資券查詢狀態" description={creditNotice} />
+          ) : null}
           <Table
             data={creditRows}
             columns={creditColumns}

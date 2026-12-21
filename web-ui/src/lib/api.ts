@@ -1,9 +1,11 @@
 import type {
+  AccountBalanceResponse,
   BackendConfig,
   ContractInfoResponse,
   ContractSearchItem,
+  CreditRefreshResponse,
   CreditRefreshRow,
-  DailyQuoteRow,
+  DailyQuotesResponse,
   DcaVsLotItem,
   HealthResponse,
   IndexComponentsResponse,
@@ -19,17 +21,19 @@ import type {
   RealizedListResponse,
   RealizedSummaryResponse,
   RiskRadarRow,
-  ScannerRow,
+  ScannersResponse,
   SettlementItem,
   SnapshotData,
+  SnapshotRefreshResponse,
   SqlPresetsResponse,
   SqlQueryResponse,
+  StreamStateResponse,
   StreamSubscriptionRequest,
   SymbolPnlItem,
   SyncJobRequest,
   SyncProgressEvent,
   SyncReport,
-  TickRow,
+  TicksResponse,
   TradingLimitsResponse,
   WatchlistGroup,
 } from './types';
@@ -141,8 +145,25 @@ export class DahowApiClient {
     return this.request<HealthResponse>('GET', '/api/health');
   }
 
-  getMeta(): Promise<MetaResponse> {
-    return this.request<MetaResponse>('GET', '/api/meta');
+  async getMeta(): Promise<MetaResponse> {
+    const raw = await this.request<MetaResponse>('GET', '/api/meta');
+    let accBalance = raw.acc_balance ?? null;
+    if (accBalance === null && raw.last_balance !== undefined && raw.last_balance !== null && raw.last_balance !== '') {
+      const parsed = Number(raw.last_balance);
+      if (!Number.isNaN(parsed)) {
+        accBalance = parsed;
+      }
+    }
+    return {
+      ...raw,
+      acc_balance: accBalance,
+      last_sync: raw.last_sync ?? raw.last_sync_at ?? null,
+      offline: raw.offline ?? raw.offline_mode,
+    };
+  }
+
+  getAccountBalance(): Promise<AccountBalanceResponse> {
+    return this.request<AccountBalanceResponse>('GET', '/api/account/balance');
   }
 
   startSyncJob(req: SyncJobRequest): Promise<{ job_id: string }> {
@@ -269,24 +290,50 @@ export class DahowApiClient {
   }
 
   // Tab 4: Market Scanners, Daily Quotes & Watchlists
-  getScanners(params: {
+  async getScanners(params: {
     scanner_type: string;
     date?: string;
     count?: number;
+    descending?: boolean;
     ascending?: boolean;
     refresh?: boolean;
-  }): Promise<ScannerRow[]> {
-    return this.request<ScannerRow[]>('GET', '/api/market/scanners', { query: params });
+  }): Promise<ScannersResponse> {
+    const res = await this.request<ScannersResponse | ScannersResponse['items']>('GET', '/api/market/scanners', {
+      query: params,
+    });
+    if (Array.isArray(res)) {
+      return { scanner_type: params.scanner_type, trade_date: params.date || '', items: res };
+    }
+    return {
+      scanner_type: res.scanner_type || params.scanner_type,
+      trade_date: res.trade_date || '',
+      items: Array.isArray(res.items) ? res.items : [],
+    };
   }
 
-  getDailyQuotes(params: {
+  async getDailyQuotes(params: {
     date?: string;
+    keyword?: string;
     min_amount?: number;
     min_amplitude?: number;
     sort_by?: string;
     limit?: number;
-  }): Promise<DailyQuoteRow[]> {
-    return this.request<DailyQuoteRow[]>('GET', '/api/market/daily-quotes', { query: params });
+    refresh?: boolean;
+  }): Promise<DailyQuotesResponse> {
+    const res = await this.request<DailyQuotesResponse | DailyQuotesResponse['items']>(
+      'GET',
+      '/api/market/daily-quotes',
+      { query: params },
+    );
+    if (Array.isArray(res)) {
+      return { trade_date: params.date || '', total: res.length, breadth: null, items: res };
+    }
+    return {
+      trade_date: res.trade_date || '',
+      total: res.total ?? (Array.isArray(res.items) ? res.items.length : 0),
+      breadth: res.breadth ?? null,
+      items: Array.isArray(res.items) ? res.items : [],
+    };
   }
 
   getWatchlists(): Promise<WatchlistGroup[]> {
@@ -308,17 +355,34 @@ export class DahowApiClient {
     return this.request<{ added?: boolean }>('POST', `/api/watchlists/${watchlistId}/items`, { body: item });
   }
 
-  deleteWatchlistItem(watchlistId: number, code: string): Promise<{ deleted?: boolean }> {
+  deleteWatchlistItem(
+    watchlistId: number,
+    code: string,
+    opts?: { region?: string; security_type?: string },
+  ): Promise<{ deleted?: boolean }> {
     return this.request<{ deleted?: boolean }>(
       'DELETE',
       `/api/watchlists/${watchlistId}/items/${encodeURIComponent(code)}`,
+      { query: opts },
     );
   }
 
-  refreshSnapshots(
+  async refreshSnapshots(
     items: Array<{ region: string; security_type: string; code: string }>,
-  ): Promise<SnapshotData[]> {
-    return this.request<SnapshotData[]>('POST', '/api/market/snapshots/refresh', { body: { items } });
+  ): Promise<SnapshotRefreshResponse> {
+    const res = await this.request<SnapshotRefreshResponse | SnapshotData[]>(
+      'POST',
+      '/api/market/snapshots/refresh',
+      { body: { items } },
+    );
+    if (Array.isArray(res)) {
+      return { refreshed: res.length, offline: false, items: res };
+    }
+    return {
+      refreshed: res.refreshed ?? (Array.isArray(res.items) ? res.items.length : 0),
+      offline: Boolean(res.offline),
+      items: Array.isArray(res.items) ? res.items : [],
+    };
   }
 
   // Tab 5: Stock Quotes, K-Bars & Ticks
@@ -328,25 +392,47 @@ export class DahowApiClient {
     });
   }
 
-  getContractInfo(region: string, code: string): Promise<ContractInfoResponse> {
+  getContractInfo(region: string, code: string, securityType?: string): Promise<ContractInfoResponse> {
     return this.request<ContractInfoResponse>(
       'GET',
       `/api/contracts/${encodeURIComponent(region)}/${encodeURIComponent(code)}/info`,
+      { query: { security_type: securityType } },
     );
   }
 
   getKbars(params: {
     region: string;
     code: string;
+    security_type?: string;
     start?: string;
     end?: string;
     interval: string;
+    refresh?: boolean;
   }): Promise<KbarPoint[]> {
     return this.request<KbarPoint[]>('GET', '/api/market/kbars', { query: params });
   }
 
-  getTicks(params: { region: string; code: string; date?: string }): Promise<TickRow[]> {
-    return this.request<TickRow[]>('GET', '/api/market/ticks', { query: params });
+  async getTicks(params: { region: string; code: string; date?: string }): Promise<TicksResponse> {
+    const res = await this.request<TicksResponse | TicksResponse['items']>('GET', '/api/market/ticks', {
+      query: params,
+    });
+    if (Array.isArray(res)) {
+      return {
+        region: params.region,
+        code: params.code,
+        date: params.date || '',
+        offline: false,
+        items: res,
+      };
+    }
+    return {
+      region: res.region || params.region,
+      code: res.code || params.code,
+      date: res.date || params.date || '',
+      offline: Boolean(res.offline),
+      remaining_daily_quota: res.remaining_daily_quota,
+      items: Array.isArray(res.items) ? res.items : [],
+    };
   }
 
   // Tab 6: Chips, Risk & Index Components
@@ -362,8 +448,27 @@ export class DahowApiClient {
     return this.request<NoticeRow[]>('GET', '/api/risk/notice', { query: { refresh } });
   }
 
-  refreshCredit(codes: string[]): Promise<CreditRefreshRow[]> {
-    return this.request<CreditRefreshRow[]>('POST', '/api/risk/credit/refresh', { body: { codes } });
+  getCredit(codes?: string[]): Promise<CreditRefreshRow[]> {
+    return this.request<CreditRefreshRow[]>('GET', '/api/risk/credit', {
+      query: codes && codes.length > 0 ? { codes: codes.join(',') } : undefined,
+    });
+  }
+
+  async refreshCredit(codes: string[]): Promise<CreditRefreshResponse> {
+    const res = await this.request<CreditRefreshResponse | CreditRefreshRow[]>(
+      'POST',
+      '/api/risk/credit/refresh',
+      { body: { codes } },
+    );
+    if (Array.isArray(res)) {
+      return { offline: false, credit_count: res.length, short_source_count: 0, items: res };
+    }
+    return {
+      offline: Boolean(res.offline),
+      credit_count: res.credit_count ?? 0,
+      short_source_count: res.short_source_count ?? 0,
+      items: Array.isArray(res.items) ? res.items : [],
+    };
   }
 
   getIndexComponents(indexCode: string, refresh = false): Promise<IndexComponentsResponse> {
@@ -375,10 +480,18 @@ export class DahowApiClient {
   }
 
   // Tab 7: Live Streaming (Zero-Quota SSE)
-  updateStreamSubscriptions(payload: StreamSubscriptionRequest): Promise<{ active_subscriptions?: number }> {
-    return this.request<{ active_subscriptions?: number }>('POST', '/api/stream/subscriptions', {
+  getStreamSubscriptions(): Promise<StreamStateResponse> {
+    return this.request<StreamStateResponse>('GET', '/api/stream/subscriptions');
+  }
+
+  updateStreamSubscriptions(payload: StreamSubscriptionRequest): Promise<StreamStateResponse> {
+    return this.request<StreamStateResponse>('POST', '/api/stream/subscriptions', {
       body: payload,
     });
+  }
+
+  clearStreamSubscriptions(): Promise<StreamStateResponse> {
+    return this.request<StreamStateResponse>('DELETE', '/api/stream/subscriptions');
   }
 
   openStreamEvents(handlers: {
@@ -388,6 +501,8 @@ export class DahowApiClient {
   }): EventSource {
     const es = new EventSource(this.sseUrl('/api/stream/events'));
     const eventTypes = [
+      'connected',
+      'status',
       'tick',
       'bidask',
       'odd_tick',
@@ -395,6 +510,7 @@ export class DahowApiClient {
       'us_tick',
       'us_halt',
       'calc_index',
+      'index_contrib',
       'industry_contrib',
       'scanner_signal',
       'message',

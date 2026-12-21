@@ -117,7 +117,7 @@ export function RealizedTab({ api, refreshNonce, onSelectSymbol }: RealizedTabPr
         r.code,
         r.name || '',
         r.quantity,
-        r.price,
+        r.sell_price ?? r.price ?? '',
         r.buy_cost ?? '',
         r.pnl,
         r.return_pct,
@@ -157,11 +157,11 @@ export function RealizedTab({ api, refreshNonce, onSelectSymbol }: RealizedTabPr
         ),
       },
       {
-        key: 'price',
+        key: 'sell_price',
         header: '賣出均價',
         align: 'end' as const,
         renderCell: (row: RealizedItem) => (
-          <Text hasTabularNumbers>{formatPrice(row.price)}</Text>
+          <Text hasTabularNumbers>{formatPrice(row.sell_price ?? row.price)}</Text>
         ),
       },
       {
@@ -283,7 +283,13 @@ export function RealizedTab({ api, refreshNonce, onSelectSymbol }: RealizedTabPr
 
   const summaryColumns = useMemo(
     () => [
-      { key: 'code', header: '代碼' },
+      {
+        key: 'code',
+        header: '標的',
+        renderCell: (r: RealizedSummarySymbol) => (
+          <Text weight="medium">{`${r.code} ${r.name || ''}`.trim()}</Text>
+        ),
+      },
       {
         key: 'quantity',
         header: '股數',
@@ -436,7 +442,8 @@ export function RealizedTab({ api, refreshNonce, onSelectSymbol }: RealizedTabPr
               { value: 'date_asc', label: '日期（舊→新）' },
               { value: 'pnl_desc', label: '損益（高→低）' },
               { value: 'pnl_asc', label: '損益（低→高）' },
-              { value: 'return_desc', label: '報酬率（高→低）' },
+              { value: 'ratio_desc', label: '報酬率（高→低）' },
+              { value: 'ratio_asc', label: '報酬率（低→高）' },
             ]}
             width={160}
           />

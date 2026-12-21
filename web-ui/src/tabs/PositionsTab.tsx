@@ -59,9 +59,10 @@ export function PositionsTab({ api, refreshNonce, onSelectSymbol }: PositionsTab
     setLoading(true);
     setError(null);
     try {
-      const [posRes, setRes, limRes, dcaRes] = await Promise.all([
+      const [posRes, setRes, balRes, limRes, dcaRes] = await Promise.all([
         api.getPositions(keyword.trim() || undefined),
         api.getSettlements().catch(() => [] as SettlementItem[]),
+        api.getAccountBalance().catch(() => null),
         api.getTradingLimits().catch(() => null),
         api.getPositionsDcaVsLot().catch(() => [] as DcaVsLotItem[]),
       ]);
@@ -73,7 +74,7 @@ export function PositionsTab({ api, refreshNonce, onSelectSymbol }: PositionsTab
             ? setRes
             : [],
       );
-      setAccBalance(posRes.acc_balance ?? null);
+      setAccBalance(posRes.acc_balance ?? balRes?.acc_balance ?? null);
       setLimits(limRes);
       setDcaRows(Array.isArray(dcaRes) ? dcaRes : []);
     } catch (err) {
@@ -93,12 +94,13 @@ export function PositionsTab({ api, refreshNonce, onSelectSymbol }: PositionsTab
     let unrealized = 0;
     let exDiv = 0;
     for (const p of positions) {
-      const c = p.cost ?? p.price * p.quantity;
+      const avgPrice = p.avg_price ?? p.price ?? 0;
+      const c = p.total_cost ?? p.cost ?? avgPrice * p.quantity;
       const mv = p.market_value ?? p.last_price * p.quantity;
       cost += c;
       marketValue += mv;
       unrealized += p.pnl ?? mv - c;
-      exDiv += p.ex_dividends ?? 0;
+      exDiv += p.total_ex_dividends ?? p.ex_dividends ?? 0;
     }
     const returnPct = cost > 0 ? ((unrealized + exDiv) / cost) * 100 : 0;
     return { cost, marketValue, unrealized, exDiv, returnPct };
@@ -113,15 +115,19 @@ export function PositionsTab({ api, refreshNonce, onSelectSymbol }: PositionsTab
     const csv = buildCsvContent(
       ['代碼', '名稱', '股數', '均價', '現價', '總成本', '現值', '未實現損益', '累計除息', '含息報酬率%'],
       positions.map((p) => {
-        const c = p.cost ?? p.price * p.quantity;
+        const avgPrice = p.avg_price ?? p.price ?? 0;
+        const c = p.total_cost ?? p.cost ?? avgPrice * p.quantity;
         const mv = p.market_value ?? p.last_price * p.quantity;
-        const div = p.ex_dividends ?? 0;
-        const pct = c > 0 ? (((p.pnl ?? mv - c) + div) / c) * 100 : 0;
+        const div = p.total_ex_dividends ?? p.ex_dividends ?? 0;
+        const pct =
+          p.return_with_div_pct ??
+          p.return_pct ??
+          (c > 0 ? (((p.pnl ?? mv - c) + div) / c) * 100 : 0);
         return [
           p.code,
           p.name || '',
           p.quantity,
-          p.price,
+          avgPrice,
           p.last_price,
           Math.round(c),
           Math.round(mv),
@@ -162,11 +168,11 @@ export function PositionsTab({ api, refreshNonce, onSelectSymbol }: PositionsTab
         ),
       },
       {
-        key: 'price',
+        key: 'avg_price',
         header: '均價',
         align: 'end' as const,
         renderCell: (row: PositionItem) => (
-          <Text hasTabularNumbers>{formatPrice(row.price)}</Text>
+          <Text hasTabularNumbers>{formatPrice(row.avg_price ?? row.price)}</Text>
         ),
       },
       {
@@ -180,12 +186,17 @@ export function PositionsTab({ api, refreshNonce, onSelectSymbol }: PositionsTab
         ),
       },
       {
-        key: 'cost',
+        key: 'total_cost',
         header: '成本',
         align: 'end' as const,
-        renderCell: (row: PositionItem) => (
-          <Text hasTabularNumbers>{formatCurrency(row.cost ?? row.price * row.quantity)}</Text>
-        ),
+        renderCell: (row: PositionItem) => {
+          const avgPrice = row.avg_price ?? row.price ?? 0;
+          return (
+            <Text hasTabularNumbers>
+              {formatCurrency(row.total_cost ?? row.cost ?? avgPrice * row.quantity)}
+            </Text>
+          );
+        },
       },
       {
         key: 'market_value',
@@ -204,25 +215,25 @@ export function PositionsTab({ api, refreshNonce, onSelectSymbol }: PositionsTab
         renderCell: (row: PositionItem) => <PnlValue value={row.pnl} />,
       },
       {
-        key: 'ex_dividends',
+        key: 'total_ex_dividends',
         header: '累計除權息',
         align: 'end' as const,
         renderCell: (row: PositionItem) => (
-          <Text hasTabularNumbers>{formatCurrency(row.ex_dividends ?? 0)}</Text>
+          <Text hasTabularNumbers>{formatCurrency(row.total_ex_dividends ?? row.ex_dividends ?? 0)}</Text>
         ),
       },
       {
-        key: 'return_pct',
+        key: 'return_with_div_pct',
         header: '含息報酬率',
         align: 'end' as const,
         renderCell: (row: PositionItem) => {
-          const c = row.cost ?? row.price * row.quantity;
+          const avgPrice = row.avg_price ?? row.price ?? 0;
+          const c = row.total_cost ?? row.cost ?? avgPrice * row.quantity;
+          const div = row.total_ex_dividends ?? row.ex_dividends ?? 0;
           const pct =
-            row.return_pct !== undefined
-              ? row.return_pct
-              : c > 0
-                ? ((row.pnl + (row.ex_dividends ?? 0)) / c) * 100
-                : 0;
+            row.return_with_div_pct ??
+            row.return_pct ??
+            (c > 0 ? ((row.pnl + div) / c) * 100 : 0);
           return <PnlBadge value={pct} mode="pct" />;
         },
       },
@@ -324,9 +335,11 @@ export function PositionsTab({ api, refreshNonce, onSelectSymbol }: PositionsTab
       { key: 'code', header: '代碼' },
       { key: 'name', header: '名稱' },
       {
-        key: 'buy_type',
+        key: 'lot_type_label',
         header: '買入類型',
-        renderCell: (r: DcaVsLotItem) => <Badge variant="info" label={r.buy_type} />,
+        renderCell: (r: DcaVsLotItem) => (
+          <Badge variant="info" label={r.lot_type_label || r.buy_type || r.lot_type || '—'} />
+        ),
       },
       {
         key: 'buy_count',
@@ -347,10 +360,12 @@ export function PositionsTab({ api, refreshNonce, onSelectSymbol }: PositionsTab
         renderCell: (r: DcaVsLotItem) => <Text hasTabularNumbers>{formatPrice(r.avg_cost)}</Text>,
       },
       {
-        key: 'total_pnl_with_div',
+        key: 'total_return_with_div',
         header: '含息損益',
         align: 'end' as const,
-        renderCell: (r: DcaVsLotItem) => <PnlValue value={r.total_pnl_with_div} />,
+        renderCell: (r: DcaVsLotItem) => (
+          <PnlValue value={r.total_return_with_div ?? r.total_pnl_with_div} />
+        ),
       },
       {
         key: 'return_with_div_pct',
@@ -501,7 +516,7 @@ export function PositionsTab({ api, refreshNonce, onSelectSymbol }: PositionsTab
         <Table
           data={dcaRows}
           columns={dcaColumns}
-          idKey={(r) => `${r.code}-${r.buy_type}`}
+          idKey={(r) => `${r.code}-${r.lot_type || r.lot_type_label || r.buy_type || ''}`}
           density="compact"
           hasHover
           isStriped

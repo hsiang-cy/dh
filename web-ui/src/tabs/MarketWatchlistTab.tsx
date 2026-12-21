@@ -17,7 +17,13 @@ import { PnlBadge, PnlValue } from '../components/PnlDisplay';
 import type { DahowApiClient } from '../lib/api';
 import { buildCsvContent, formatCurrency, formatNumber, formatPrice, toIsoDate } from '../lib/format';
 import { saveCsvFile } from '../lib/platform';
-import type { DailyQuoteRow, ScannerRow, WatchlistGroup, WatchlistItem } from '../lib/types';
+import type {
+  DailyMarketBreadth,
+  DailyQuoteRow,
+  ScannerRow,
+  WatchlistGroup,
+  WatchlistItem,
+} from '../lib/types';
 
 interface MarketWatchlistTabProps {
   api: DahowApiClient;
@@ -44,6 +50,7 @@ export function MarketWatchlistTab({
   // Scanners state
   const [scannerType, setScannerType] = useState<string>('AmountRank');
   const [scannerOrder, setScannerOrder] = useState<string>('desc');
+  const [scannerDate, setScannerDate] = useState<string>('');
   const [scannerRows, setScannerRows] = useState<ScannerRow[]>([]);
   const [scannerLoading, setScannerLoading] = useState<boolean>(false);
 
@@ -51,8 +58,11 @@ export function MarketWatchlistTab({
   const [dqDate, setDqDate] = useState<string>('');
   const [dqMinAmount, setDqMinAmount] = useState<string>('100000000');
   const [dqMinAmplitude, setDqMinAmplitude] = useState<string>('0');
-  const [dqSortBy, setDqSortBy] = useState<string>('amount');
+  const [dqSortBy, setDqSortBy] = useState<string>('amount_desc');
   const [dqKeyword, setDqKeyword] = useState<string>('');
+  const [dqTradeDate, setDqTradeDate] = useState<string>('');
+  const [dqTotal, setDqTotal] = useState<number>(0);
+  const [dqBreadth, setDqBreadth] = useState<DailyMarketBreadth | null>(null);
   const [dqRows, setDqRows] = useState<DailyQuoteRow[]>([]);
   const [dqLoading, setDqLoading] = useState<boolean>(false);
 
@@ -74,14 +84,14 @@ export function MarketWatchlistTab({
       setScannerLoading(true);
       setError(null);
       try {
-        // Shioaji API note: ascending=true means descending rank order (high to low)
-        const rows = await api.getScanners({
+        const res = await api.getScanners({
           scanner_type: scannerType,
           count: 50,
-          ascending: scannerOrder === 'desc',
+          descending: scannerOrder === 'desc',
           refresh,
         });
-        setScannerRows(Array.isArray(rows) ? rows : []);
+        setScannerDate(res.trade_date || '');
+        setScannerRows(Array.isArray(res.items) ? res.items : []);
       } catch (err) {
         setError(err instanceof Error ? err.message : '無法載入市場掃描器排行');
       } finally {
@@ -95,14 +105,17 @@ export function MarketWatchlistTab({
     setDqLoading(true);
     setError(null);
     try {
-      const rows = await api.getDailyQuotes({
+      const res = await api.getDailyQuotes({
         date: dqDate || undefined,
         min_amount: Number(dqMinAmount) || undefined,
         min_amplitude: Number(dqMinAmplitude) || undefined,
         sort_by: dqSortBy,
         limit: 200,
       });
-      setDqRows(Array.isArray(rows) ? rows : []);
+      setDqTradeDate(res.trade_date || '');
+      setDqTotal(res.total ?? 0);
+      setDqBreadth(res.breadth ?? null);
+      setDqRows(Array.isArray(res.items) ? res.items : []);
     } catch (err) {
       setError(err instanceof Error ? err.message : '無法載入全市場每日行情');
     } finally {
@@ -197,10 +210,13 @@ export function MarketWatchlistTab({
   };
 
   const handleRemoveWatchlistItem = useCallback(
-    async (code: string) => {
+    async (item: WatchlistItem) => {
       if (!activeGroup) return;
       try {
-        await api.deleteWatchlistItem(activeGroup.id, code);
+        await api.deleteWatchlistItem(activeGroup.id, item.code, {
+          region: item.region,
+          security_type: item.security_type,
+        });
         await loadWatchlists();
       } catch (err) {
         setError(err instanceof Error ? err.message : '移除自選標的失敗');
@@ -214,7 +230,7 @@ export function MarketWatchlistTab({
     setSnapLoading(true);
     setError(null);
     try {
-      await api.refreshSnapshots(
+      const res = await api.refreshSnapshots(
         activeGroup.items.map((it) => ({
           region: it.region,
           security_type: it.security_type,
@@ -222,7 +238,11 @@ export function MarketWatchlistTab({
         })),
       );
       await loadWatchlists();
-      setNotice(`已批量更新 ${activeGroup.items.length} 檔自選股最新快照（單次批次不輪詢）`);
+      setNotice(
+        res.offline
+          ? '目前為離線模式（未設定 Shioaji 金鑰），已保留最新本地快取快照。'
+          : `已批量更新 ${res.refreshed} 檔自選股最新快照（單次批次不輪詢）`,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : '更新快照失敗');
     } finally {
@@ -278,7 +298,7 @@ export function MarketWatchlistTab({
         header: '標的',
         renderCell: (row: ScannerRow) => (
           <Button
-            label={`${row.code} ${row.name || ''}`.trim()}
+            label={`${row.code} ${(row.name || '').trim()}`.trim()}
             size="sm"
             variant="ghost"
             onClick={() => onSelectSymbol(row.code, 'TW')}
@@ -307,12 +327,26 @@ export function MarketWatchlistTab({
         key: 'change_rate',
         header: '漲跌幅',
         align: 'end' as const,
-        renderCell: (row: ScannerRow) =>
-          row.change_rate !== undefined ? (
-            <PnlBadge value={row.change_rate} mode="pct" />
+        renderCell: (row: ScannerRow) => {
+          const prevClose =
+            row.close !== null &&
+            row.close !== undefined &&
+            row.change_price !== null &&
+            row.change_price !== undefined
+              ? row.close - row.change_price
+              : null;
+          const rate =
+            row.change_rate !== null && row.change_rate !== undefined
+              ? row.change_rate
+              : prevClose && prevClose > 0 && row.change_price !== null && row.change_price !== undefined
+                ? (row.change_price / prevClose) * 100
+                : null;
+          return rate !== null ? (
+            <PnlBadge value={rate} mode="pct" />
           ) : (
             <Text color="secondary">—</Text>
-          ),
+          );
+        },
       },
       {
         key: 'total_volume',
@@ -338,7 +372,9 @@ export function MarketWatchlistTab({
         align: 'end' as const,
         renderCell: (row: ScannerRow) => (
           <Text hasTabularNumbers>
-            {row.volume_ratio !== undefined ? row.volume_ratio.toFixed(2) : '—'}
+            {row.volume_ratio !== null && row.volume_ratio !== undefined
+              ? row.volume_ratio.toFixed(2)
+              : '—'}
           </Text>
         ),
       },
@@ -384,8 +420,24 @@ export function MarketWatchlistTab({
         header: '收盤',
         align: 'end' as const,
         renderCell: (r: DailyQuoteRow) => (
-          <PnlValue value={r.close - r.open} mode="number" decimals={2} signed={false} />
+          <Text weight="semibold" hasTabularNumbers>
+            {formatPrice(r.close)}
+          </Text>
         ),
+      },
+      {
+        key: 'change_pct',
+        header: '日內漲跌%',
+        align: 'end' as const,
+        renderCell: (r: DailyQuoteRow) => {
+          const chg =
+            r.change_pct !== undefined
+              ? r.change_pct
+              : r.open > 0
+                ? ((r.close - r.open) / r.open) * 100
+                : 0;
+          return <PnlBadge value={chg} mode="pct" />;
+        },
       },
       {
         key: 'amplitude_pct',
@@ -499,7 +551,7 @@ export function MarketWatchlistTab({
             label="移除"
             size="sm"
             variant="ghost"
-            onClick={() => void handleRemoveWatchlistItem(item.code)}
+            onClick={() => void handleRemoveWatchlistItem(item)}
           />
         ),
       },
@@ -570,6 +622,9 @@ export function MarketWatchlistTab({
                 isLoading={scannerLoading}
                 onClick={() => void loadScanners(true)}
               />
+              {scannerDate ? (
+                <Badge variant="neutral" label={`資料日 ${scannerDate} · ${scannerRows.length} 筆`} />
+              ) : null}
             </HStack>
           </Card>
 
@@ -621,12 +676,13 @@ export function MarketWatchlistTab({
                 label="排序欄位"
                 size="sm"
                 value={dqSortBy}
-                onChange={(v) => setDqSortBy(v || 'amount')}
+                onChange={(v) => setDqSortBy(v || 'amount_desc')}
                 options={[
-                  { value: 'amount', label: '成交金額' },
-                  { value: 'volume', label: '成交量' },
-                  { value: 'amplitude', label: '日內振幅' },
-                  { value: 'close', label: '收盤價' },
+                  { value: 'amount_desc', label: '成交金額' },
+                  { value: 'volume_desc', label: '成交量' },
+                  { value: 'amplitude_desc', label: '日內振幅' },
+                  { value: 'change_desc', label: '日內漲跌幅' },
+                  { value: 'close_desc', label: '收盤價' },
                 ]}
                 width={140}
               />
@@ -655,6 +711,23 @@ export function MarketWatchlistTab({
               />
             </HStack>
           </Card>
+
+          {dqTradeDate ? (
+            <HStack gap={2} wrap="wrap" align="center">
+              <Badge variant="neutral" label={`交易日 ${dqTradeDate}`} />
+              <Badge variant="info" label={`符合 ${dqTotal} 檔（顯示 ${filteredDqRows.length} 檔）`} />
+              {dqBreadth ? (
+                <>
+                  <Badge variant="red" label={`紅K ${dqBreadth.up_count}`} />
+                  <Badge variant="green" label={`黑K ${dqBreadth.down_count}`} />
+                  <Badge
+                    variant="neutral"
+                    label={`全市場成交額 ${(dqBreadth.total_amount / 1e8).toFixed(0)} 億`}
+                  />
+                </>
+              ) : null}
+            </HStack>
+          ) : null}
 
           <Table
             data={filteredDqRows}

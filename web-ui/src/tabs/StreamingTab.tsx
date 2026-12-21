@@ -16,7 +16,19 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { PnlValue } from '../components/PnlDisplay';
 import type { DahowApiClient } from '../lib/api';
 import { formatNumber, formatPrice } from '../lib/format';
-import type { StreamEventMessage } from '../lib/types';
+import type { StreamEventMessage, StreamTarget } from '../lib/types';
+
+function toStreamTargets(codes: string[]): StreamTarget[] {
+  return codes.map((code) => {
+    const isUs = /^[A-Z][A-Z.-]*$/.test(code) && !code.startsWith('IX');
+    const isIndex = code.startsWith('IX') || code === 'NDX';
+    return {
+      code,
+      region: isUs ? 'US' : 'TW',
+      security_type: isIndex ? 'IND' : 'STK',
+    };
+  });
+}
 
 interface StreamingTabProps {
   api: DahowApiClient;
@@ -53,6 +65,7 @@ export function StreamingTab({ api }: StreamingTabProps) {
   const [connected, setConnected] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [activeSubCount, setActiveSubCount] = useState<number>(0);
+  const [streamWarning, setStreamWarning] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [quotesMap, setQuotesMap] = useState<Record<string, LiveQuoteRow>>({});
@@ -68,15 +81,9 @@ export function StreamingTab({ api }: StreamingTabProps) {
       setConnected(false);
       if (notifyBackend) {
         try {
-          await api.updateStreamSubscriptions({
-            ticks: [],
-            bidasks: [],
-            odd_lots: [],
-            kbars: [],
-            index_streams: false,
-            scanner_signals: [],
-          });
+          await api.clearStreamSubscriptions();
           setActiveSubCount(0);
+          setStreamWarning(null);
         } catch {
           // Ignore teardown errors when offline
         }
@@ -105,19 +112,28 @@ export function StreamingTab({ api }: StreamingTabProps) {
 
     setSubmitting(true);
     setError(null);
+    setStreamWarning(null);
+
+    const targets = toStreamTargets(codes);
+    const twTargets = targets.filter((t) => t.region === 'TW');
 
     try {
       const res = await api.updateStreamSubscriptions({
-        ticks: subTicks ? codes : [],
-        bidasks: subBidAsk ? codes : [],
-        odd_lots: subOddLot ? codes : [],
-        kbars: subKbar ? codes : [],
+        ticks: subTicks ? targets : [],
+        bidasks: subBidAsk ? targets : [],
+        odd_lots: subOddLot ? twTargets : [],
+        kbars: subKbar ? targets : [],
         index_streams: subIndex,
+        index_codes: ['IX0001'],
         scanner_signals: subScanner
-          ? ['limit_up_down', 'price_move', 'volume_burst']
+          ? ['bid_touch_limit_up', 'ask_touch_limit_down', 'trade_surge', 'trade_drop', 'volume_burst']
           : [],
+        scanner_exchanges: ['TSE', 'OTC'],
       });
-      setActiveSubCount(res.active_subscriptions ?? codes.length);
+      setActiveSubCount(res.active_count ?? res.active_subscriptions ?? 0);
+      if (res.warning) {
+        setStreamWarning(res.warning);
+      }
 
       esRef.current?.close();
       esRef.current = api.openStreamEvents({
@@ -332,6 +348,9 @@ export function StreamingTab({ api }: StreamingTabProps) {
       />
 
       {error ? <Banner status="error" title="串流錯誤" description={error} /> : null}
+      {streamWarning ? (
+        <Banner status="warning" title="串流狀態提醒" description={streamWarning} />
+      ) : null}
 
       <Card padding={4}>
         <VStack gap={3}>

@@ -54,8 +54,8 @@ export function SyncPanel({ api, isOpen, onOpenChange, onSyncComplete }: SyncPan
 
   const handleStartSync = async () => {
     const scopes: string[] = [];
-    if (scopeRealized) scopes.push('realized');
-    if (scopePositions) scopes.push('positions');
+    if (scopeRealized) scopes.push('realized', 'summary');
+    if (scopePositions) scopes.push('positions', 'trading_limits');
     if (scopeRegulatory) scopes.push('regulatory');
     if (scopeIndex) scopes.push('index');
     if (scopeDailyQuotes) scopes.push('daily_quotes');
@@ -297,11 +297,28 @@ export function SyncPanel({ api, isOpen, onOpenChange, onSyncComplete }: SyncPan
                   title="同步作業完成"
                   description={
                     report.message ||
-                    (report.synced_counts
-                      ? Object.entries(report.synced_counts)
-                          .map(([k, v]) => `${k}: ${v}`)
-                          .join(' · ')
-                      : '資料已更新至本地 SQLite 快取')
+                    (report.report
+                      ? [
+                          report.report.profit_loss_synced !== undefined
+                            ? `已實現 ${report.report.profit_loss_synced} 筆`
+                            : null,
+                          report.report.positions_synced !== undefined
+                            ? `持股 ${report.report.positions_synced} 檔`
+                            : null,
+                          report.report.daily_quotes_synced
+                            ? `每日行情 ${report.report.daily_quotes_synced} 檔`
+                            : null,
+                          report.report.api_calls !== undefined
+                            ? `API ${report.report.api_calls} 次`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ') || '資料已更新至本地 SQLite 快取'
+                      : report.synced_counts
+                        ? Object.entries(report.synced_counts)
+                            .map(([k, v]) => `${k}: ${v}`)
+                            .join(' · ')
+                        : '資料已更新至本地 SQLite 快取')
                   }
                 />
               ) : null}

@@ -86,7 +86,17 @@ export function OverviewTab({
       setNetWorth(Array.isArray(nwRes) ? nwRes : []);
       setSettlements(Array.isArray(setRes) ? setRes : []);
       setRiskAlerts(
-        Array.isArray(riskRes) ? riskRes.filter((r) => Boolean(r.punish || r.notice)) : [],
+        Array.isArray(riskRes)
+          ? riskRes.filter((r) =>
+              Boolean(
+                r.punish_status ||
+                  r.notice_status ||
+                  r.punish ||
+                  r.notice ||
+                  r.trading_suspended === 1,
+              ),
+            )
+          : [],
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : '無法載入總覽資料');
@@ -173,7 +183,7 @@ export function OverviewTab({
           trigger: 'axis',
           axisPointer: { type: 'shadow' },
         },
-        grid: { left: 108, right: 28, top: 16, bottom: 28 },
+        grid: { left: 16, right: 32, top: 16, bottom: 28, containLabel: true },
         xAxis: {
           type: 'value',
           axisLabel: { color: palette.textSecondary },
@@ -396,7 +406,10 @@ export function OverviewTab({
           title={`風控警示：${riskAlerts.length} 檔持股／自選股列入處置或注意名單`}
           description={riskAlerts
             .slice(0, 6)
-            .map((r) => `${r.code} ${r.name || ''} (${r.punish || r.notice})`)
+            .map(
+              (r) =>
+                `${r.code} ${r.name || ''} (${r.punish_status || r.notice_status || r.punish || r.notice || '暫停交易'})`,
+            )
             .join(' · ')}
         />
       ) : null}
@@ -435,13 +448,22 @@ export function OverviewTab({
             />
             <KpiCard
               label="未實現損益與含息"
-              value={<PnlValue value={kpis?.pos_unrealized_pnl} size="2xl" weight="bold" />}
+              value={
+                <PnlValue
+                  value={kpis?.pos_pnl ?? kpis?.pos_unrealized_pnl}
+                  size="2xl"
+                  weight="bold"
+                />
+              }
               badge={
-                kpis?.pos_ex_dividends ? (
-                  <Badge variant="red" label={`除息 ${formatCurrency(kpis.pos_ex_dividends)}`} />
+                (kpis?.pos_ex_div ?? kpis?.pos_ex_dividends) ? (
+                  <Badge
+                    variant="red"
+                    label={`除息 ${formatCurrency(kpis?.pos_ex_div ?? kpis?.pos_ex_dividends)}`}
+                  />
                 ) : undefined
               }
-              subtext={`持股市值 ${formatCurrency(kpis?.pos_market_value)} · 成本 ${formatCurrency(kpis?.pos_cost)}`}
+              subtext={`持股市值 ${formatCurrency(kpis?.pos_mv ?? kpis?.pos_market_value)} · 成本 ${formatCurrency(kpis?.pos_cost)}`}
             />
             <KpiCard
               label="帳戶餘額與待交割"

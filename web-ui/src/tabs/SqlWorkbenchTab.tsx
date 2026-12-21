@@ -15,17 +15,39 @@ import { VStack } from '@astryxdesign/core/VStack';
 import type { DahowApiClient } from '../lib/api';
 import { buildCsvContent } from '../lib/format';
 import { saveCsvFile } from '../lib/platform';
-import type { SqlPreset, SqlQueryResponse } from '../lib/types';
+import type { SqlPreset, SqlQueryResponse, SqlSchemaObject } from '../lib/types';
 
 interface SqlWorkbenchTabProps {
   api: DahowApiClient;
+}
+
+function getPresetLabel(p: SqlPreset): string {
+  return p.title || p.name || p.id;
+}
+
+function normalizeSchemaObjects(
+  items: Array<SqlSchemaObject | string> | undefined,
+): SqlSchemaObject[] {
+  if (!Array.isArray(items)) return [];
+  const result: SqlSchemaObject[] = [];
+  for (const item of items) {
+    if (typeof item === 'string') {
+      result.push({ name: item, columns: [] });
+    } else if (item && typeof item === 'object' && typeof item.name === 'string') {
+      result.push({
+        name: item.name,
+        columns: Array.isArray(item.columns) ? item.columns : [],
+      });
+    }
+  }
+  return result;
 }
 
 // 10 built-in DuckDB 2.0+ read-only presets (strictly NO win-rate column anywhere)
 const FALLBACK_PRESETS: SqlPreset[] = [
   {
     id: 'monthly_pnl',
-    name: '1. 月度已實現損益、報酬率與累計走勢',
+    title: '1. 月度已實現損益、報酬率與累計走勢',
     sql: `SELECT
     strftime(CAST(date AS DATE), '%Y-%m') AS 月份,
     COUNT(*) AS 筆數,
@@ -42,7 +64,7 @@ ORDER BY 1 DESC;`,
   },
   {
     id: 'by_symbol',
-    name: '2. 各標的已實現損益、報酬率與持有天數排行',
+    title: '2. 各標的已實現損益、報酬率與持有天數排行',
     sql: `SELECT
     code AS 代碼,
     name AS 名稱,
@@ -59,7 +81,7 @@ ORDER BY 已實現損益 DESC;`,
   },
   {
     id: 'holding_buckets',
-    name: '3. 持有天數區間損益與報酬分布',
+    title: '3. 持有天數區間損益與報酬分布',
     sql: `SELECT
     CASE
         WHEN holding_days IS NULL THEN '未載入明細'
@@ -80,7 +102,7 @@ ORDER BY 總損益 DESC;`,
   },
   {
     id: 'dca_vs_lot',
-    name: '4. 目前持股：零股／定期定額 vs 整張成本比較',
+    title: '4. 目前持股：零股／定期定額 vs 整張成本比較',
     sql: `SELECT
     pd.code AS 代碼,
     COALESCE(c.name, pd.code) AS 名稱,
@@ -100,7 +122,7 @@ ORDER BY pd.code, 買入類型;`,
   },
   {
     id: 'buy_calendar',
-    name: '5. 目前持股：各月投入資金分布',
+    title: '5. 目前持股：各月投入資金分布',
     sql: `SELECT
     strftime(CAST(buy_date AS DATE), '%Y-%m') AS 買入月份,
     COUNT(*) AS 買入筆數,
@@ -114,12 +136,12 @@ ORDER BY 1 DESC;`,
   },
   {
     id: 'portfolio_risk_radar',
-    name: '6. 持股與自選股監理／籌碼風險雷達',
+    title: '6. 持股與自選股監理／籌碼風險雷達',
     sql: `SELECT * FROM v_portfolio_risk_radar;`,
   },
   {
     id: 'industry_structure',
-    name: '7. 加權指數 32 產業點數貢獻與強弱廣度',
+    title: '7. 加權指數 32 產業點數貢獻與強弱廣度',
     sql: `SELECT
     category AS 產業代碼,
     name AS 產業名稱,
@@ -137,15 +159,19 @@ ORDER BY points DESC;`,
   },
   {
     id: 'kbar_15m_vwap',
-    name: '8. 1 分 K 棒即時重採樣（15 分 K + 均價）',
+    title: '8. 1 分 K 棒即時重採樣（15 分 K + 均價）',
     sql: `SELECT
     code AS 代碼,
-    time_bucket(INTERVAL '15 minutes', epoch_ns(ts)) AS 時間區間,
+    strftime(
+        time_bucket(INTERVAL '15 minutes', TIMESTAMP '1970-01-01' + to_microseconds(CAST(ts // 1000 AS BIGINT))),
+        '%Y-%m-%d %H:%M'
+    ) AS 時間區間,
     arg_min(open, ts) AS 開盤,
     MAX(high) AS 最高,
     MIN(low) AS 最低,
     arg_max(close, ts) AS 收盤,
-    SUM(volume) AS 成交量
+    SUM(volume) AS 成交量,
+    ROUND(SUM(amount) / NULLIF(SUM(volume) * 1000.0, 0), 2) AS 區間均價估算
 FROM kbars
 WHERE region = 'TW'
 GROUP BY 1, 2
@@ -154,7 +180,7 @@ LIMIT 200;`,
   },
   {
     id: 'market_top_turnover',
-    name: '9. 全市場日行情高成交額與振幅篩選',
+    title: '9. 全市場日行情高成交額與振幅篩選',
     sql: `WITH latest AS (SELECT MAX(trade_date) AS d FROM daily_quotes)
 SELECT
     dq.trade_date AS 日期,
@@ -175,7 +201,7 @@ LIMIT 50;`,
   },
   {
     id: 'net_worth_history',
-    name: '10. 資產淨值與現金／持股配置走勢',
+    title: '10. 資產淨值與現金／持股配置走勢',
     sql: `SELECT
     snapshot_date AS 日期,
     ROUND(COALESCE(acc_balance, 0), 0) AS 銀行餘額,
@@ -189,15 +215,18 @@ ORDER BY snapshot_date DESC;`,
   },
 ];
 
+const FALLBACK_VIEWS: SqlSchemaObject[] = [
+  { name: 'v_realized_trades', columns: [] },
+  { name: 'v_positions_enriched', columns: [] },
+  { name: 'v_portfolio_risk_radar', columns: [] },
+  { name: 'v_daily_market_breadth', columns: [] },
+];
+
 export function SqlWorkbenchTab({ api }: SqlWorkbenchTabProps) {
   const [presets, setPresets] = useState<SqlPreset[]>(FALLBACK_PRESETS);
-  const [tables, setTables] = useState<string[]>([]);
-  const [views, setViews] = useState<string[]>([
-    'v_realized_trades',
-    'v_positions_enriched',
-    'v_portfolio_risk_radar',
-    'v_daily_market_breadth',
-  ]);
+  const [tables, setTables] = useState<SqlSchemaObject[]>([]);
+  const [views, setViews] = useState<SqlSchemaObject[]>(FALLBACK_VIEWS);
+  const [duckdbVersion, setDuckdbVersion] = useState<string>('');
   const [selectedPresetId, setSelectedPresetId] = useState<string>(FALLBACK_PRESETS[0].id);
   const [sql, setSql] = useState<string>(FALLBACK_PRESETS[0].sql);
   const [limit, setLimit] = useState<string>('500');
@@ -211,16 +240,21 @@ export function SqlWorkbenchTab({ api }: SqlWorkbenchTabProps) {
     void api
       .getSqlPresets()
       .then((res) => {
+        if (res.duckdb_version) {
+          setDuckdbVersion(res.duckdb_version);
+        }
         if (Array.isArray(res.presets) && res.presets.length > 0) {
           setPresets(res.presets);
           setSelectedPresetId(res.presets[0].id);
           setSql(res.presets[0].sql);
         }
-        if (Array.isArray(res.tables)) {
-          setTables(res.tables);
+        const normTables = normalizeSchemaObjects(res.tables);
+        if (normTables.length > 0) {
+          setTables(normTables);
         }
-        if (Array.isArray(res.views) && res.views.length > 0) {
-          setViews(res.views);
+        const normViews = normalizeSchemaObjects(res.views);
+        if (normViews.length > 0) {
+          setViews(normViews);
         }
       })
       .catch(() => {
@@ -315,7 +349,10 @@ export function SqlWorkbenchTab({ api }: SqlWorkbenchTabProps) {
             透過 READ_ONLY SQLite Attach 進行高速分析查詢，內建 10 組預設查詢範本（封鎖所有寫入語法）
           </Text>
         </VStack>
-        <Badge variant="info" label="READ_ONLY 隔離模式" />
+        <Badge
+          variant="info"
+          label={duckdbVersion ? `DuckDB ${duckdbVersion} · READ_ONLY` : 'READ_ONLY 隔離模式'}
+        />
       </HStack>
 
       <Grid columns={{ minWidth: 280, max: 3 }} gap={4}>
@@ -323,10 +360,10 @@ export function SqlWorkbenchTab({ api }: SqlWorkbenchTabProps) {
           <VStack gap={3}>
             <Heading level={4}>10 組預設分析查詢</Heading>
             <VStack gap={1.5}>
-              {presets.map((p) => (
+              {presets.map((p, idx) => (
                 <Button
                   key={p.id}
-                  label={p.name}
+                  label={`${idx + 1}. ${getPresetLabel(p).replace(/^\d+\.\s*/, '')}`}
                   size="sm"
                   variant={selectedPresetId === p.id ? 'primary' : 'ghost'}
                   width="100%"
@@ -342,11 +379,11 @@ export function SqlWorkbenchTab({ api }: SqlWorkbenchTabProps) {
               <HStack gap={1} wrap="wrap">
                 {views.map((v) => (
                   <Button
-                    key={v}
-                    label={v}
+                    key={v.name}
+                    label={v.columns.length > 0 ? `${v.name} (${v.columns.length})` : v.name}
                     size="sm"
                     variant="secondary"
-                    onClick={() => setSql((prev) => `${prev}\n-- View: ${v}`)}
+                    onClick={() => setSql(`SELECT * FROM ${v.name} LIMIT 50;`)}
                   />
                 ))}
               </HStack>
@@ -359,7 +396,11 @@ export function SqlWorkbenchTab({ api }: SqlWorkbenchTabProps) {
                 </Text>
                 <HStack gap={1} wrap="wrap">
                   {tables.map((t) => (
-                    <Badge key={t} variant="neutral" label={t} />
+                    <Badge
+                      key={t.name}
+                      variant="neutral"
+                      label={t.columns.length > 0 ? `${t.name} (${t.columns.length})` : t.name}
+                    />
                   ))}
                 </HStack>
               </VStack>
@@ -375,7 +416,10 @@ export function SqlWorkbenchTab({ api }: SqlWorkbenchTabProps) {
                 size="sm"
                 value={selectedPresetId}
                 onChange={handleApplyPreset}
-                options={presets.map((p) => ({ value: p.id, label: p.name }))}
+                options={presets.map((p, idx) => ({
+                  value: p.id,
+                  label: `${idx + 1}. ${getPresetLabel(p).replace(/^\d+\.\s*/, '')}`,
+                }))}
                 width={300}
               />
               <HStack gap={2} align="end">

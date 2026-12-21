@@ -73,6 +73,7 @@ export function StockChartTab({ api, initialSymbol, themeKey }: StockChartTabPro
 
   const [loading, setLoading] = useState<boolean>(false);
   const [ticksLoading, setTicksLoading] = useState<boolean>(false);
+  const [ticksNotice, setTicksNotice] = useState<string | null>(null);
   const [snapLoading, setSnapLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -93,26 +94,25 @@ export function StockChartTab({ api, initialSymbol, themeKey }: StockChartTabPro
     setError(null);
     try {
       const [infoRes, kbarRes] = await Promise.all([
-        api.getContractInfo(region, cleanCode).catch(() => null),
+        api.getContractInfo(region, cleanCode, securityType).catch(() => null),
         api.getKbars({
           region,
           code: cleanCode,
+          security_type: securityType,
           start: startDate || undefined,
           end: endDate || undefined,
           interval,
         }),
       ]);
       setInfo(infoRes);
-      if (infoRes?.snapshot) {
-        setSnapshot(infoRes.snapshot);
-      }
+      setSnapshot(infoRes?.snapshot ?? null);
       setKbars(Array.isArray(kbarRes) ? kbarRes : []);
     } catch (err) {
       setError(err instanceof Error ? err.message : '無法載入個股資料與 K 線');
     } finally {
       setLoading(false);
     }
-  }, [api, region, code, startDate, endDate, interval]);
+  }, [api, region, securityType, code, startDate, endDate, interval]);
 
   useEffect(() => {
     void loadSymbolData();
@@ -142,11 +142,13 @@ export function StockChartTab({ api, initialSymbol, themeKey }: StockChartTabPro
     setSnapLoading(true);
     setError(null);
     try {
-      const snaps = await api.refreshSnapshots([
+      const res = await api.refreshSnapshots([
         { region, security_type: securityType, code: cleanCode },
       ]);
-      if (Array.isArray(snaps) && snaps.length > 0) {
-        setSnapshot(snaps[0]);
+      if (Array.isArray(res.items) && res.items.length > 0) {
+        setSnapshot(res.items[0]);
+      } else if (res.offline) {
+        setError('目前為離線模式（未設定 Shioaji 金鑰），無法即時刷新快照。');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : '更新即時快照失敗');
@@ -159,14 +161,25 @@ export function StockChartTab({ api, initialSymbol, themeKey }: StockChartTabPro
     const cleanCode = code.trim().toUpperCase();
     if (!cleanCode) return;
     setTicksLoading(true);
+    setTicksNotice(null);
     setError(null);
     try {
-      const rows = await api.getTicks({
+      const res = await api.getTicks({
         region,
         code: cleanCode,
         date: ticksDate || undefined,
       });
-      setTicks(Array.isArray(rows) ? rows : []);
+      const rows = Array.isArray(res.items) ? res.items : [];
+      setTicks(rows);
+      if (res.offline) {
+        setTicksNotice('目前為離線模式（未設定 Shioaji 金鑰），無法連線抓取單日逐筆 Ticks。');
+      } else {
+        const quotaTxt =
+          res.remaining_daily_quota !== undefined
+            ? `（今日剩餘額度 ${res.remaining_daily_quota} 次）`
+            : '';
+        setTicksNotice(`已載入 ${res.date || ticksDate} 逐筆成交 ${rows.length} 筆${quotaTxt}`);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : '無法載入歷史 Ticks 明細');
     } finally {
@@ -233,6 +246,29 @@ export function StockChartTab({ api, initialSymbol, themeKey }: StockChartTabPro
     ],
     [],
   );
+
+  const marginLoanPct =
+    info?.credit?.margin_loan_ratio ??
+    (info?.margin_loan_ratio !== null && info?.margin_loan_ratio !== undefined
+      ? info.margin_loan_ratio <= 2
+        ? Math.round(info.margin_loan_ratio * 100)
+        : info.margin_loan_ratio
+      : null);
+  const shortMarginPct =
+    info?.credit?.short_margin_ratio ??
+    (info?.short_margin_ratio !== null && info?.short_margin_ratio !== undefined
+      ? info.short_margin_ratio <= 5
+        ? Math.round(info.short_margin_ratio * 100)
+        : info.short_margin_ratio
+      : null);
+  const marginUnitVal = info?.credit?.margin_unit ?? info?.margin_unit ?? null;
+  const shortUnitVal = info?.credit?.short_unit ?? info?.short_unit ?? null;
+  const shortStockSourceVal =
+    typeof info?.short_stock_source === 'number'
+      ? info.short_stock_source
+      : (info?.short_stock_source?.short_stock_source ?? null);
+  const hasPunishFlag = Boolean(info?.disposition_level || (info?.punish && info.punish.length > 0));
+  const hasNoticeFlag = Boolean(info?.attention_flag || (info?.notice && info.notice.length > 0));
 
   return (
     <VStack gap={5}>
@@ -480,7 +516,8 @@ export function StockChartTab({ api, initialSymbol, themeKey }: StockChartTabPro
                         融資成數 / 剩餘張
                       </Text>
                       <Text size="sm" hasTabularNumbers>
-                        {info.margin_loan_ratio ?? '—'}% / {formatNumber(info.margin_unit)}
+                        {marginLoanPct !== null ? `${marginLoanPct}%` : '—'} /{' '}
+                        {formatNumber(marginUnitVal)}
                       </Text>
                     </HStack>
                     <HStack justify="between">
@@ -488,7 +525,8 @@ export function StockChartTab({ api, initialSymbol, themeKey }: StockChartTabPro
                         融券成數 / 剩餘張
                       </Text>
                       <Text size="sm" hasTabularNumbers>
-                        {info.short_margin_ratio ?? '—'}% / {formatNumber(info.short_unit)}
+                        {shortMarginPct !== null ? `${shortMarginPct}%` : '—'} /{' '}
+                        {formatNumber(shortUnitVal)}
                       </Text>
                     </HStack>
                     <HStack justify="between">
@@ -496,7 +534,7 @@ export function StockChartTab({ api, initialSymbol, themeKey }: StockChartTabPro
                         或有券源
                       </Text>
                       <Text size="sm" hasTabularNumbers>
-                        {formatNumber(info.short_stock_source)}
+                        {formatNumber(shortStockSourceVal)}
                       </Text>
                     </HStack>
                     <HStack justify="between">
@@ -504,11 +542,18 @@ export function StockChartTab({ api, initialSymbol, themeKey }: StockChartTabPro
                         監理旗標
                       </Text>
                       <HStack gap={1}>
-                        {info.disposition_level ? (
-                          <Badge variant="error" label={`處置 Lv.${info.disposition_level}`} />
+                        {hasPunishFlag ? (
+                          <Badge
+                            variant="error"
+                            label={
+                              info.disposition_level
+                                ? `處置 Lv.${info.disposition_level}`
+                                : '處置股'
+                            }
+                          />
                         ) : null}
-                        {info.attention_flag ? <Badge variant="warning" label="注意股" /> : null}
-                        {!info.disposition_level && !info.attention_flag ? (
+                        {hasNoticeFlag ? <Badge variant="warning" label="注意股" /> : null}
+                        {!hasPunishFlag && !hasNoticeFlag ? (
                           <Badge variant="success" label="正常" />
                         ) : null}
                       </HStack>
@@ -578,6 +623,10 @@ export function StockChartTab({ api, initialSymbol, themeKey }: StockChartTabPro
               />
             </HStack>
           </HStack>
+
+          {ticksNotice ? (
+            <Banner status="info" title="Ticks 查詢狀態" description={ticksNotice} />
+          ) : null}
 
           <Table
             data={ticks.slice(0, 200)}
