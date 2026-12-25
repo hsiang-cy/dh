@@ -1,3 +1,0 @@
-[env]
-DUCKDB_LIB_DIR = { value = "../tools/duckdb", relative = true }
-DUCKDB_INCLUDE_DIR = { value = "../tools/duckdb", relative = true }
