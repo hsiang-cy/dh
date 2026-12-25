@@ -17,6 +17,21 @@ use crate::config::{taipei_now_iso, taipei_today};
 /// Conservative chunk limit (`<= 360` days) for Shioaji profit/loss date-range queries.
 pub const MAX_CHUNK_DAYS: i64 = 360;
 
+/// Splits an inclusive `YYYY-MM-DD` range into API-safe chunks of at most [`MAX_CHUNK_DAYS`].
+pub fn chunk_date_range(
+    begin_date: &str,
+    end_date: &str,
+) -> Result<Vec<(String, String)>, StorageError> {
+    let start = NaiveDate::parse_from_str(begin_date, "%Y-%m-%d")
+        .map_err(|_| StorageError::InvalidDateRange)?;
+    let end = NaiveDate::parse_from_str(end_date, "%Y-%m-%d")
+        .map_err(|_| StorageError::InvalidDateRange)?;
+    if start > end {
+        return Err(StorageError::InvalidDateRange);
+    }
+    Ok(split_chunk(start, end, MAX_CHUNK_DAYS))
+}
+
 #[derive(Debug)]
 pub enum StorageError {
     InvalidDateRange,
@@ -2316,5 +2331,34 @@ mod tests {
             .missing_date_ranges("2023-01-01", "2024-06-30", true, false, 3)
             .expect("missing_date_ranges after record");
         assert_eq!(remaining, vec![("2024-01-01".to_string(), "2024-06-30".to_string())]);
+    }
+
+    #[test]
+    fn chunk_date_range_keeps_three_year_sync_within_360_days() {
+        let chunks = chunk_date_range("2023-12-26", "2026-12-25").expect("chunk_date_range");
+        assert!(chunks.len() >= 3, "three-year window must split");
+        assert_eq!(chunks.first().map(|c| c.0.as_str()), Some("2023-12-26"));
+        assert_eq!(chunks.last().map(|c| c.1.as_str()), Some("2026-12-25"));
+        for (begin, end) in &chunks {
+            let start = NaiveDate::parse_from_str(begin, "%Y-%m-%d").expect("begin");
+            let stop = NaiveDate::parse_from_str(end, "%Y-%m-%d").expect("end");
+            let inclusive_days = (stop - start).num_days() + 1;
+            assert!(
+                inclusive_days <= MAX_CHUNK_DAYS,
+                "{begin}..{end} is {inclusive_days} days"
+            );
+        }
+    }
+
+    #[test]
+    fn chunk_date_range_splits_one_year_preset_of_365_days() {
+        let chunks = chunk_date_range("2025-12-25", "2026-12-25").expect("chunk_date_range");
+        assert_eq!(chunks.len(), 2);
+        for (begin, end) in &chunks {
+            let start = NaiveDate::parse_from_str(begin, "%Y-%m-%d").expect("begin");
+            let stop = NaiveDate::parse_from_str(end, "%Y-%m-%d").expect("end");
+            let inclusive_days = (stop - start).num_days() + 1;
+            assert!(inclusive_days <= MAX_CHUNK_DAYS);
+        }
     }
 }

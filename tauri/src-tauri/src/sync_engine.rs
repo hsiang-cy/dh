@@ -25,10 +25,10 @@ use crate::shioaji::{
     ShioajiClient, ShioajiError, SjAccount, SjContractRef,
 };
 use crate::storage::{
-    ContractCatalogRow, CreditEnquireRow, DailyQuoteRow, IndexComponentRow, IndexIndustryGroupRow,
-    KBarRow, MarketSnapshotRow, NoticeRow, PositionDetailRow, PositionRow, ProfitLossDetailRow,
-    ProfitLossRow, ProfitLossSummaryRow, PunishRow, ScannerSnapshotRow, SettlementRow,
-    ShortStockSourceRow, Storage, TradingLimitsRow,
+    chunk_date_range, ContractCatalogRow, CreditEnquireRow, DailyQuoteRow, IndexComponentRow,
+    IndexIndustryGroupRow, KBarRow, MarketSnapshotRow, NoticeRow, PositionDetailRow, PositionRow,
+    ProfitLossDetailRow, ProfitLossRow, ProfitLossSummaryRow, PunishRow, ScannerSnapshotRow,
+    SettlementRow, ShortStockSourceRow, Storage, TradingLimitsRow,
 };
 
 const API_THROTTLE: Duration = Duration::from_millis(250);
@@ -536,10 +536,11 @@ impl SyncEngine {
         if scopes.contains("summary") {
             if let Some(a) = acc.filter(|a| a.signed) {
                 emit("同步官方已實現損益彙總…", Some(0.46));
-                report.summaries_synced = self
+                let (summaries_synced, summary_calls) = self
                     .sync_profit_loss_summary_inner(a, begin_date, end_date, Some(cancel))
                     .await?;
-                report.api_calls += 1;
+                report.summaries_synced = summaries_synced;
+                report.api_calls += summary_calls;
             }
         }
 
@@ -791,51 +792,57 @@ impl SyncEngine {
         begin_date: &str,
         end_date: &str,
         cancel: Option<&AtomicBool>,
-    ) -> Result<usize, ShioajiError> {
-        self.throttle(cancel).await?;
-        let res = self
-            .shioaji
-            .profit_loss_summary(acc, begin_date, end_date)
-            .await?;
-        let items = res
-            .get("profitloss_sum")
-            .or_else(|| res.get("profitloss_summary"))
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+    ) -> Result<(usize, usize), ShioajiError> {
+        let chunks = chunk_date_range(begin_date, end_date)
+            .map_err(|e| ShioajiError::new("INVALID_DATE_RANGE", e.to_string(), 400))?;
+        let mut total_rows = 0usize;
+        for (chunk_begin, chunk_end) in &chunks {
+            self.throttle(cancel).await?;
+            let res = self
+                .shioaji
+                .profit_loss_summary(acc, chunk_begin, chunk_end)
+                .await?;
+            let items = res
+                .get("profitloss_sum")
+                .or_else(|| res.get("profitloss_summary"))
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
 
-        let rows: Vec<ProfitLossSummaryRow> = items
-            .iter()
-            .filter(|v| v.get("entry_cost").is_some())
-            .map(|v| {
-                let cond_raw = val_str(v.get("cond"));
-                ProfitLossSummaryRow {
-                    begin_date: begin_date.to_string(),
-                    end_date: end_date.to_string(),
-                    code: val_str(v.get("code")),
-                    cond: if cond_raw.is_empty() {
-                        "Cash".to_string()
-                    } else {
-                        cond_raw
-                    },
-                    quantity: val_opt_i64(v.get("quantity")).unwrap_or(0),
-                    entry_price: val_opt_f64(v.get("entry_price")).unwrap_or(0.0),
-                    cover_price: val_opt_f64(v.get("cover_price")).unwrap_or(0.0),
-                    entry_cost: val_opt_f64(v.get("entry_cost")).unwrap_or(0.0),
-                    cover_cost: val_opt_f64(v.get("cover_cost")).unwrap_or(0.0),
-                    buy_cost: val_opt_f64(v.get("buy_cost")).unwrap_or(0.0),
-                    sell_cost: val_opt_f64(v.get("sell_cost")).unwrap_or(0.0),
-                    pnl: val_opt_f64(v.get("pnl")).unwrap_or(0.0),
-                    pnl_pct: val_opt_f64(v.get("pnl_pct"))
-                        .or_else(|| val_opt_f64(v.get("pr_ratio")))
-                        .unwrap_or(0.0),
-                }
-            })
-            .collect();
-        self.storage
-            .replace_profit_loss_summaries(begin_date, end_date, &rows)
-            .map_err(|e| ShioajiError::new("STORAGE_ERROR", e.to_string(), 500))?;
-        Ok(rows.len())
+            let rows: Vec<ProfitLossSummaryRow> = items
+                .iter()
+                .filter(|v| v.get("entry_cost").is_some())
+                .map(|v| {
+                    let cond_raw = val_str(v.get("cond"));
+                    ProfitLossSummaryRow {
+                        begin_date: chunk_begin.clone(),
+                        end_date: chunk_end.clone(),
+                        code: val_str(v.get("code")),
+                        cond: if cond_raw.is_empty() {
+                            "Cash".to_string()
+                        } else {
+                            cond_raw
+                        },
+                        quantity: val_opt_i64(v.get("quantity")).unwrap_or(0),
+                        entry_price: val_opt_f64(v.get("entry_price")).unwrap_or(0.0),
+                        cover_price: val_opt_f64(v.get("cover_price")).unwrap_or(0.0),
+                        entry_cost: val_opt_f64(v.get("entry_cost")).unwrap_or(0.0),
+                        cover_cost: val_opt_f64(v.get("cover_cost")).unwrap_or(0.0),
+                        buy_cost: val_opt_f64(v.get("buy_cost")).unwrap_or(0.0),
+                        sell_cost: val_opt_f64(v.get("sell_cost")).unwrap_or(0.0),
+                        pnl: val_opt_f64(v.get("pnl")).unwrap_or(0.0),
+                        pnl_pct: val_opt_f64(v.get("pnl_pct"))
+                            .or_else(|| val_opt_f64(v.get("pr_ratio")))
+                            .unwrap_or(0.0),
+                    }
+                })
+                .collect();
+            total_rows += rows.len();
+            self.storage
+                .replace_profit_loss_summaries(chunk_begin, chunk_end, &rows)
+                .map_err(|e| ShioajiError::new("STORAGE_ERROR", e.to_string(), 500))?;
+        }
+        Ok((total_rows, chunks.len()))
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1770,7 +1777,7 @@ impl SyncEngine {
         };
         let acc = self.shioaji.primary_stock_account().await?;
         let a = require_signed(acc.as_ref())?;
-        let cnt = self
+        let (cnt, _) = self
             .sync_profit_loss_summary_inner(a, &eff_begin, &eff_end, None)
             .await?;
         let _ = self.record_usage().await;
