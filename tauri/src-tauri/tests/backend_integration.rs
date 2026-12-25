@@ -609,6 +609,30 @@ async fn overview_realized_positions_and_account_endpoints() {
     assert_eq!(s_dca, StatusCode::OK);
     assert_eq!(dca.as_array().expect("dca").len(), 2);
 
+    let (s_trades, trades) = send_req(
+        &router,
+        Method::GET,
+        "/api/symbols/2330/trades",
+        Some(TEST_TOKEN),
+        None,
+    )
+    .await;
+    assert_eq!(s_trades, StatusCode::OK);
+    assert_eq!(trades["code"], "2330");
+    let trade_rows = trades["trades"].as_array().expect("symbol trades");
+    assert!(
+        trade_rows.iter().any(|row| row["side"] == "sell"),
+        "expected at least one 2330 sell"
+    );
+    assert!(
+        trade_rows.iter().any(|row| row["kind"] == "held_lot"),
+        "expected still-held 2330 lots"
+    );
+    assert!(
+        trade_rows.iter().any(|row| row["kind"] == "closed_buy"),
+        "expected closed 2330 buy lots"
+    );
+
     // Account balance, settlements, trading limits
     let (s_bal, bal) = send_req(
         &router,

@@ -29,9 +29,6 @@ export function SyncPanel({ api, isOpen, onOpenChange, onSyncComplete }: SyncPan
 
   const [scopeRealized, setScopeRealized] = useState<boolean>(true);
   const [scopePositions, setScopePositions] = useState<boolean>(true);
-  const [scopeRegulatory, setScopeRegulatory] = useState<boolean>(true);
-  const [scopeIndex, setScopeIndex] = useState<boolean>(true);
-  const [scopeDailyQuotes, setScopeDailyQuotes] = useState<boolean>(false);
 
   const [jobId, setJobId] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
@@ -56,9 +53,6 @@ export function SyncPanel({ api, isOpen, onOpenChange, onSyncComplete }: SyncPan
     const scopes: string[] = [];
     if (scopeRealized) scopes.push('realized', 'summary');
     if (scopePositions) scopes.push('positions', 'trading_limits');
-    if (scopeRegulatory) scopes.push('regulatory');
-    if (scopeIndex) scopes.push('index');
-    if (scopeDailyQuotes) scopes.push('daily_quotes');
 
     if (scopes.length === 0) {
       setErrorMsg('請至少勾選一項同步資料範圍。');
@@ -216,26 +210,10 @@ export function SyncPanel({ api, isOpen, onOpenChange, onSyncComplete }: SyncPan
                   onChange={setScopeRealized}
                 />
                 <CheckboxInput
-                  label="現股持股（精確股數）、分批買進明細、T+0/1/2 交割款與餘額"
-                  description="盤中 08:30–15:00 一併更新電子／資券額度"
+                  label="現股持股、分批買進明細與股利調整"
+                  description="盤中 08:30–15:00 一併更新帳戶相關快取"
                   value={scopePositions}
                   onChange={setScopePositions}
-                />
-                <CheckboxInput
-                  label="監理風控名單（處置股、注意股）"
-                  value={scopeRegulatory}
-                  onChange={setScopeRegulatory}
-                />
-                <CheckboxInput
-                  label="大盤結構（IX0001 / IX0043 32 產業與成分股權重）"
-                  value={scopeIndex}
-                  onChange={setScopeIndex}
-                />
-                <CheckboxInput
-                  label="全市場每日行情（daily_quotes，約 2,000+ 檔）"
-                  description="單次請求涵蓋全市場日 OHLCV 與成交額"
-                  value={scopeDailyQuotes}
-                  onChange={setScopeDailyQuotes}
                 />
               </VStack>
 

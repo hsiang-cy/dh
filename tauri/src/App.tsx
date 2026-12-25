@@ -24,25 +24,11 @@ import { SyncPanel } from './components/SyncPanel';
 import { DahowApiClient } from './lib/api';
 import { formatCurrency } from './lib/format';
 import { resolveBackendConfig, restartNativeBackend } from './lib/platform';
-import type { BackendConfig, HealthResponse, MetaResponse } from './lib/types';
-import { MarketWatchlistTab } from './tabs/MarketWatchlistTab';
-import { OverviewTab } from './tabs/OverviewTab';
+import type { BackendConfig, MetaResponse } from './lib/types';
 import { PositionsTab } from './tabs/PositionsTab';
-import { RealizedTab } from './tabs/RealizedTab';
-import { RiskChipTab } from './tabs/RiskChipTab';
-import { SqlWorkbenchTab } from './tabs/SqlWorkbenchTab';
-import { StockChartTab } from './tabs/StockChartTab';
-import { StreamingTab } from './tabs/StreamingTab';
+import { SymbolTradesTab } from './tabs/SymbolTradesTab';
 
-type TabKey =
-  | 'overview'
-  | 'realized'
-  | 'positions'
-  | 'market'
-  | 'charts'
-  | 'risk'
-  | 'streaming'
-  | 'sql';
+type TabKey = 'positions' | 'trades';
 
 type ThemeMode = 'system' | 'light' | 'dark';
 
@@ -62,13 +48,12 @@ function readInitialThemeMode(): ThemeMode {
 
 export default function App() {
   const [themeMode, setThemeMode] = useState<ThemeMode>(readInitialThemeMode);
-  const [activeTab, setActiveTab] = useState<TabKey>('overview');
-  const [chartTarget, setChartTarget] = useState<{ code: string; region: string } | null>(null);
+  const [activeTab, setActiveTab] = useState<TabKey>('positions');
+  const [tradeSymbol, setTradeSymbol] = useState<string>('');
   const [syncOpen, setSyncOpen] = useState<boolean>(false);
   const [refreshNonce, setRefreshNonce] = useState<number>(0);
 
   const [config, setConfig] = useState<BackendConfig | null>(null);
-  const [health, setHealth] = useState<HealthResponse | null>(null);
   const [meta, setMeta] = useState<MetaResponse | null>(null);
   const [offline, setOffline] = useState<boolean>(false);
   const [booting, setBooting] = useState<boolean>(true);
@@ -84,11 +69,10 @@ export default function App() {
 
   const refreshSystemStatus = useCallback(async (client: DahowApiClient) => {
     try {
-      const [h, m] = await Promise.all([
+      const [, m] = await Promise.all([
         client.getHealth(),
         client.getMeta().catch(() => null),
       ]);
-      setHealth(h);
       setMeta(m);
       setOffline(false);
       setStatusError(null);
@@ -128,9 +112,9 @@ export default function App() {
     });
   };
 
-  const handleSelectSymbol = useCallback((code: string, region = 'TW') => {
-    setChartTarget({ code, region });
-    setActiveTab('charts');
+  const handleSelectSymbol = useCallback((code: string) => {
+    setTradeSymbol(code);
+    setActiveTab('trades');
   }, []);
 
   const handleSyncComplete = useCallback(() => {
@@ -167,19 +151,11 @@ export default function App() {
         </HStack>
       }
       centerContent={
-        <HStack gap={3} align="center" wrap="wrap">
-          {meta?.acc_balance !== undefined && meta?.acc_balance !== null ? (
-            <Text size="sm" color="secondary" hasTabularNumbers>
-              交割餘額：{formatCurrency(meta.acc_balance)}
-            </Text>
-          ) : null}
-          {meta?.market_session?.tw ? (
-            <Badge variant="info" label={`台股 ${meta.market_session.tw}`} />
-          ) : null}
-          {meta?.market_session?.us ? (
-            <Badge variant="blue" label={`美股 ${meta.market_session.us}`} />
-          ) : null}
-        </HStack>
+        meta?.acc_balance !== undefined && meta?.acc_balance !== null ? (
+          <Text size="sm" color="secondary" hasTabularNumbers>
+            交割餘額：{formatCurrency(meta.acc_balance)}
+          </Text>
+        ) : null
       }
       endContent={
         <HStack gap={2} align="center">
@@ -213,8 +189,8 @@ export default function App() {
       collapsible
       header={
         <SideNavHeading
-          heading="永豐金證券分析"
-          subheading="Shioaji 1.8.1 · DuckDB 2.0+"
+          heading="永豐金證券"
+          subheading="持股與個股交易紀錄"
         />
       }
       footer={
@@ -237,15 +213,6 @@ export default function App() {
               variant={usagePct >= 80 ? 'warning' : 'accent'}
             />
           </VStack>
-          <HStack justify="between" align="center">
-            <Text size="xsm" color="secondary">
-              訂閱 / 連線
-            </Text>
-            <Text size="xsm" hasTabularNumbers>
-              {health?.active_subscriptions ?? meta?.active_subscriptions ?? 0}/200 ·{' '}
-              {meta?.connections ?? 0}/5
-            </Text>
-          </HStack>
           <HStack gap={1.5}>
             <Button
               label="同步"
@@ -265,52 +232,16 @@ export default function App() {
         </VStack>
       }
     >
-      <SideNavSection title="帳務與績效">
+      <SideNavSection title="查詢">
         <SideNavItem
-          label="1. 總覽"
-          isSelected={activeTab === 'overview'}
-          onClick={() => setActiveTab('overview')}
-        />
-        <SideNavItem
-          label="2. 已實現損益"
-          isSelected={activeTab === 'realized'}
-          onClick={() => setActiveTab('realized')}
-        />
-        <SideNavItem
-          label="3. 持股與交割"
+          label="持股"
           isSelected={activeTab === 'positions'}
           onClick={() => setActiveTab('positions')}
         />
-      </SideNavSection>
-
-      <SideNavSection title="行情與風控">
         <SideNavItem
-          label="4. 市場掃描與自選"
-          isSelected={activeTab === 'market'}
-          onClick={() => setActiveTab('market')}
-        />
-        <SideNavItem
-          label="5. 個股行情與 K 線"
-          isSelected={activeTab === 'charts'}
-          onClick={() => setActiveTab('charts')}
-        />
-        <SideNavItem
-          label="6. 籌碼與風控"
-          isSelected={activeTab === 'risk'}
-          onClick={() => setActiveTab('risk')}
-        />
-      </SideNavSection>
-
-      <SideNavSection title="串流與分析">
-        <SideNavItem
-          label="7. 即時串流"
-          isSelected={activeTab === 'streaming'}
-          onClick={() => setActiveTab('streaming')}
-        />
-        <SideNavItem
-          label="8. SQL 工作台"
-          isSelected={activeTab === 'sql'}
-          onClick={() => setActiveTab('sql')}
+          label="個股交易紀錄"
+          isSelected={activeTab === 'trades'}
+          onClick={() => setActiveTab('trades')}
         />
       </SideNavSection>
     </SideNav>
@@ -341,26 +272,10 @@ export default function App() {
 
           {booting ? (
             <HStack justify="center" padding={10}>
-              <Spinner size="xl" label="正在初始化 Dahow 桌面工作台…" />
+              <Spinner size="xl" label="正在初始化 Dahow…" />
             </HStack>
           ) : (
             <>
-              {activeTab === 'overview' ? (
-                <OverviewTab
-                  api={api}
-                  meta={meta}
-                  refreshNonce={refreshNonce}
-                  themeKey={themeMode}
-                  onSelectSymbol={handleSelectSymbol}
-                />
-              ) : null}
-              {activeTab === 'realized' ? (
-                <RealizedTab
-                  api={api}
-                  refreshNonce={refreshNonce}
-                  onSelectSymbol={handleSelectSymbol}
-                />
-              ) : null}
               {activeTab === 'positions' ? (
                 <PositionsTab
                   api={api}
@@ -368,30 +283,14 @@ export default function App() {
                   onSelectSymbol={handleSelectSymbol}
                 />
               ) : null}
-              {activeTab === 'market' ? (
-                <MarketWatchlistTab
+              {activeTab === 'trades' ? (
+                <SymbolTradesTab
                   api={api}
                   refreshNonce={refreshNonce}
-                  onSelectSymbol={handleSelectSymbol}
+                  initialCode={tradeSymbol}
+                  onCodeChange={setTradeSymbol}
                 />
               ) : null}
-              {activeTab === 'charts' ? (
-                <StockChartTab
-                  api={api}
-                  initialSymbol={chartTarget}
-                  themeKey={themeMode}
-                />
-              ) : null}
-              {activeTab === 'risk' ? (
-                <RiskChipTab
-                  api={api}
-                  refreshNonce={refreshNonce}
-                  themeKey={themeMode}
-                  onSelectSymbol={handleSelectSymbol}
-                />
-              ) : null}
-              {activeTab === 'streaming' ? <StreamingTab api={api} /> : null}
-              {activeTab === 'sql' ? <SqlWorkbenchTab api={api} /> : null}
             </>
           )}
         </VStack>

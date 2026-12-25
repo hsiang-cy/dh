@@ -28,6 +28,7 @@ import type {
   SqlPresetsResponse,
   SqlQueryResponse,
   StreamStateResponse,
+  SymbolTradesResponse,
   StreamSubscriptionRequest,
   SymbolPnlItem,
   SyncJobRequest,
@@ -270,6 +271,13 @@ export class DahowApiClient {
     page_size?: number;
   }): Promise<RealizedListResponse> {
     return this.request<RealizedListResponse>('GET', '/api/realized', { query: params });
+  }
+
+  getSymbolTrades(code: string): Promise<SymbolTradesResponse> {
+    return this.request<SymbolTradesResponse>(
+      'GET',
+      `/api/symbols/${encodeURIComponent(code)}/trades`,
+    );
   }
 
   getRealizedDetails(plId: number | string): Promise<RealizedDetailItem[]> {

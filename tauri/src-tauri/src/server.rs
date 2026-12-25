@@ -112,6 +112,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/realized/{pl_id}/details", get(get_realized_details))
         .route("/api/positions", get(get_positions))
         .route("/api/positions/dca-vs-lot", get(get_positions_dca_vs_lot))
+        .route("/api/symbols/{code}/trades", get(get_symbol_trades))
         // Tab 4: Market Scanners, Daily Quotes, Snapshots & Watchlists
         .route("/api/market/scanners", get(get_market_scanners))
         .route("/api/market/daily-quotes", get(get_market_daily_quotes))
@@ -801,6 +802,14 @@ async fn get_positions_dca_vs_lot(State(state): State<AppState>) -> Response {
     let analytics = state.analytics.clone();
     match run_blocking(move || analytics.get_positions_dca_vs_lot()).await {
         Ok(rows) => Json(rows).into_response(),
+        Err(resp) => resp,
+    }
+}
+
+async fn get_symbol_trades(State(state): State<AppState>, Path(code): Path<String>) -> Response {
+    let analytics = state.analytics.clone();
+    match run_blocking(move || analytics.get_symbol_trades(&code)).await {
+        Ok(payload) => Json(payload).into_response(),
         Err(resp) => resp,
     }
 }

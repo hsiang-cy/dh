@@ -1199,6 +1199,89 @@ impl AnalyticsEngine {
         )
     }
 
+    /// All buy/sell records for one exact symbol: still-held lots plus closed trades.
+    #[allow(clippy::too_many_lines)]
+    pub fn get_symbol_trades(&self, code: &str) -> Result<Value, AnalyticsError> {
+        let code = code.trim();
+        if code.is_empty() {
+            return Ok(json!({
+                "code": "",
+                "name": "",
+                "holding": Value::Null,
+                "trades": [],
+            }));
+        }
+        let code_param = duckdb::types::Value::Text(code.to_string());
+        let con = self.connect()?;
+        let names = query_to_json_objects(
+            &con,
+            "SELECT COALESCE(name, ?) AS name FROM contracts WHERE LOWER(code) = LOWER(?) LIMIT 1",
+            &[code_param.clone(), code_param.clone()],
+        )?;
+        let name = names
+            .first()
+            .and_then(|row| row.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or(code)
+            .to_string();
+        let holdings = query_to_json_objects(
+            &con,
+            "SELECT * FROM v_positions_enriched WHERE LOWER(code) = LOWER(?) LIMIT 1",
+            std::slice::from_ref(&code_param),
+        )?;
+        let open_buys = query_to_json_objects(
+            &con,
+            "SELECT buy_date AS date, 'buy' AS side, 'held_lot' AS kind, code, quantity,
+                    CASE WHEN quantity = 0 THEN 0.0 ELSE cost / quantity END AS price,
+                    cost AS amount, fee, 0.0 AS tax, pnl, ex_dividends, dseq, cond
+             FROM position_details
+             WHERE LOWER(code) = LOWER(?)
+             ORDER BY buy_date ASC, id ASC",
+            std::slice::from_ref(&code_param),
+        )?;
+        let sells = query_to_json_objects(
+            &con,
+            "SELECT date, 'sell' AS side, 'realized' AS kind, id AS pl_id, code, quantity,
+                    sell_price AS price, sell_amount AS amount, total_fee AS fee, total_tax AS tax,
+                    pnl, ex_dividend_amt AS ex_dividends, dseq, cond
+             FROM v_realized_trades
+             WHERE LOWER(code) = LOWER(?)
+             ORDER BY date ASC, id ASC",
+            std::slice::from_ref(&code_param),
+        )?;
+        let closed_buys = query_to_json_objects(
+            &con,
+            "SELECT d.buy_date AS date, 'buy' AS side, 'closed_buy' AS kind, d.pl_id, d.code,
+                    d.quantity, d.buy_price AS price, d.cost AS amount, d.fee, d.tax,
+                    NULL AS pnl, d.ex_dividend_amt AS ex_dividends, d.dseq, d.cond,
+                    pl.date AS sell_date
+             FROM profit_loss_details d
+             JOIN profit_loss pl ON pl.id = d.pl_id
+             WHERE LOWER(d.code) = LOWER(?)
+             ORDER BY d.buy_date ASC, d.id ASC",
+            &[code_param],
+        )?;
+        let mut trades = Vec::new();
+        trades.extend(open_buys);
+        trades.extend(closed_buys);
+        trades.extend(sells);
+        trades.sort_by(|a, b| {
+            let da = a.get("date").and_then(Value::as_str).unwrap_or("");
+            let db = b.get("date").and_then(Value::as_str).unwrap_or("");
+            da.cmp(db).then_with(|| {
+                let sa = a.get("side").and_then(Value::as_str).unwrap_or("");
+                let sb = b.get("side").and_then(Value::as_str).unwrap_or("");
+                sa.cmp(sb)
+            })
+        });
+        Ok(json!({
+            "code": code,
+            "name": name,
+            "holding": holdings.into_iter().next().unwrap_or(Value::Null),
+            "trades": trades,
+        }))
+    }
+
     #[allow(clippy::too_many_lines)]
     pub fn get_realized_summary(
         &self,

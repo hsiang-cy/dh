@@ -280,6 +280,31 @@ export type RealizedListResponse = {
   items: RealizedItem[];
 };
 
+export type SymbolTradeItem = {
+  date?: string;
+  side: 'buy' | 'sell' | string;
+  kind?: string;
+  pl_id?: number | null;
+  code: string;
+  quantity: number;
+  price?: number;
+  amount?: number;
+  fee?: number;
+  tax?: number;
+  pnl?: number | null;
+  ex_dividends?: number;
+  dseq?: string;
+  cond?: string;
+  sell_date?: string | null;
+};
+
+export type SymbolTradesResponse = {
+  code: string;
+  name?: string;
+  holding?: PositionItem | null;
+  trades: SymbolTradeItem[];
+};
+
 export type RealizedDetailItem = {
   buy_date?: string;
   date?: string;
